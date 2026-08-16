@@ -1,7 +1,9 @@
 import { fileURLToPath } from 'node:url'
 import type { UserConfig } from 'tsdown'
 
-const PLUGIN_ID = "@dsh-external/dsh-obsidian-workbench"
+// 必须与 cordis.patch.yml 的 name（即 web 启动清单里的插件 id）一致，
+// 否则 client-modules 会报 "loaded without registering" 并阻断整个插件引导。
+const PLUGIN_ID = "dsh-obsidian-workbench"
 
 const CLIENT_EXTERNALS = [
   'react', 'react/jsx-runtime', 'react-dom', 'react-dom/client',

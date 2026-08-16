@@ -3,3 +3,8 @@ lib/
 *.tgz
 fixtures/vault/*.md
 .DS_Store
+
+# 会话工具产物与生产备份不入 git
+.playwright-cli/
+backups/
+
