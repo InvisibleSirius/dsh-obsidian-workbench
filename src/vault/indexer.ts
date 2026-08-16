@@ -201,7 +201,12 @@ class SqliteIndex implements IIndex {
     for (const t of parsed.tags) insTag.run(relPath, t)
     const raw = parsed.lines.join('\n')
     this.db.prepare('INSERT INTO docs(path,raw) VALUES(?,?)').run(relPath, raw)
-    this.db.prepare('INSERT INTO fts(content,path) VALUES(?,?)').run(indexText(raw), relPath)
+    // FTS 覆盖：正文 + 相对路径 + 标题 + tags（标题/路径/tag/frontmatter 均可检索；
+    // docs.raw 保持纯原文，供片段与行号定位，不掺入这些辅助 token）。
+    this.db.prepare('INSERT INTO fts(content,path) VALUES(?,?)').run(
+      indexText(raw + '\n' + relPath + '\n' + title + '\n' + parsed.tags.join(' ')),
+      relPath,
+    )
   }
 
   async syncAll(): Promise<IndexStats> {
