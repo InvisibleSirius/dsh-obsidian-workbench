@@ -1,6 +1,6 @@
 {
   "name": "@dsh-external/dsh-obsidian-workbench",
-  "version": "0.0.1",
+  "version": "1.0.0-rc.0",
   "description": "Obsidian 研究工作台：Vault 只读浏览/全文检索/引用/受控回写，左侧导航+右侧阅读抽屉，对话上下文联动",
   "private": true,
   "type": "module",
