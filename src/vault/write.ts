@@ -122,9 +122,15 @@ export async function createNote(ctx: WriteContext, relPath: string, content: st
       return fail('invalid_path', '内容为空或超过大小上限（' + ctx.maxFileBytes + ' 字节）。')
     }
     const { abs, rel } = resolveWritePath(ctx.root, relPath)
-    if (existsSync(abs)) return fail('conflict', '目标已存在，拒绝覆盖：' + rel)
+    if (existsSync(abs)) {
+      logOp(ctx, { action: 'create', path: rel, code: 'conflict' })
+      return fail('conflict', '目标已存在，拒绝覆盖：' + rel)
+    }
     const modeResult = gateMode(ctx)
-    if (modeResult) return modeResult
+    if (modeResult) {
+      logOp(ctx, { action: 'create', path: rel, code: modeResult.code })
+      return modeResult
+    }
     const gateResult = await gateApproval(ctx, 'obsidian_create_note', '新建笔记：' + rel + '\n预览（前 800 字符）：\n' + content.slice(0, 800))
     if (gateResult) return gateResult
     mkdirSync(dirname(abs), { recursive: true })
@@ -155,15 +161,19 @@ export async function appendNote(ctx: WriteContext, relPath: string, tail: strin
     }
     // 1) 同步门（默认只读时连存在性都不暴露）2) 读快照 3) 审批 4) 冲突检测
     const modeResult = gateMode(ctx)
-    if (modeResult) return modeResult
+    if (modeResult) {
+      logOp(ctx, { action: 'append', path: relPath, code: modeResult.code })
+      return modeResult
+    }
     const current = readCurrent(ctx.root, relPath, ctx.maxFileBytes)
     const gateResult = await gateApproval(ctx, 'obsidian_append_note', '追加到：' + relPath + '\n将追加（前 800 字符）：\n' + tail.slice(0, 800))
     if (gateResult) return gateResult
     const fresh = readCurrent(ctx.root, relPath, ctx.maxFileBytes)
     if (fresh.hash !== current.hash) {
+      logOp(ctx, { action: 'append', path: relPath, code: 'conflict' })
       return fail('conflict', '文件在审批期间被修改，已取消追加（冲突检测）。请重新调用。')
     }
-    backupBefore(ctx, fresh.abs)
+    const backupPath = backupBefore(ctx, fresh.abs)
     atomicWrite(fresh.abs, fresh.text + '\n' + tail)
     ctx.onChanged(relPath)
     logOp(ctx, { action: 'append', path: relPath, bytes: tail.length, hashBefore: current.hash, hashAfter: sha256(fresh.text + '\n' + tail) })
@@ -173,6 +183,7 @@ export async function appendNote(ctx: WriteContext, relPath: string, tail: strin
       message: '已追加到：' + relPath,
       path: relPath,
       citation: buildCitation({ vaultName: ctx.vaultName, relPath }),
+      backupPath: backupPath ?? undefined,
       bytes: tail.length,
     }
   } catch (error) {
@@ -188,7 +199,10 @@ export async function updateNote(ctx: WriteContext, relPath: string, oldText: st
     if (typeof newText !== 'string') return fail('invalid_path', 'new 片段必须是字符串。')
     // 1) 同步门（默认只读时连存在性都不暴露）2) 读快照 3) 审批 4) 冲突检测
     const modeResult = gateMode(ctx)
-    if (modeResult) return modeResult
+    if (modeResult) {
+      logOp(ctx, { action: 'update', path: relPath, code: modeResult.code })
+      return modeResult
+    }
     const current = readCurrent(ctx.root, relPath, ctx.maxFileBytes)
     const preview = buildDiffPreview(oldText, newText)
     const gateResult = await gateApproval(ctx, 'obsidian_update_note', '修改：' + relPath + '\n替换预览：\n' + preview.slice(0, 1200))
@@ -199,16 +213,17 @@ export async function updateNote(ctx: WriteContext, relPath: string, oldText: st
     if (second >= 0) return fail('ambiguous_match', '要替换的片段出现多次，请提供更长、唯一的上下文。')
     const fresh = readCurrent(ctx.root, relPath, ctx.maxFileBytes)
     if (fresh.hash !== current.hash) {
+      logOp(ctx, { action: 'update', path: relPath, code: 'conflict' })
       return fail('conflict', '文件在审批期间被修改，已取消修改（冲突检测）。请重新调用。')
     }
     const freshFirst = fresh.text.indexOf(oldText)
     const freshSecond = fresh.text.indexOf(oldText, freshFirst + 1)
     if (freshFirst < 0 || freshSecond >= 0) return fail('ambiguous_match', '审批后片段匹配失败（消失或不唯一），已取消。')
-    backupBefore(ctx, fresh.abs)
+    const backupPath = backupBefore(ctx, fresh.abs)
     const next = fresh.text.slice(0, freshFirst) + newText + fresh.text.slice(freshFirst + oldText.length)
     atomicWrite(fresh.abs, next)
     ctx.onChanged(relPath)
-    logOp(ctx, { action: 'update', path: relPath, hashBefore: fresh.hash, hashAfter: sha256(next), replacedChars: oldText.length, newChars: newText.length })
+    logOp(ctx, { action: 'update', path: relPath, hashBefore: fresh.hash, hashAfter: sha256(next), replacedChars: oldText.length, newChars: newText.length, backupPath: backupPath ?? null })
     return {
       ok: true,
       code: 'ok',
@@ -216,6 +231,7 @@ export async function updateNote(ctx: WriteContext, relPath: string, oldText: st
       path: relPath,
       citation: buildCitation({ vaultName: ctx.vaultName, relPath }),
       preview: preview.slice(0, 1200),
+      backupPath: backupPath ?? undefined,
       bytes: next.length,
     }
   } catch (error) {

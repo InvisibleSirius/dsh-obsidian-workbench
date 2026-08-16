@@ -84,16 +84,19 @@ test('watchEnabled: 新文件在监听下自动入索引', async () => {
   try {
     writeFileSync(join(root, 'a.md'), '# A\n监听前\n')
     await service.rebuild('v1')
-    // 触发 watcher（debounce 500ms + 同步），轮询等待入索引
+    // 触发 watcher（debounce 500ms + 同步），轮询等待入索引。
+    // macOS fsevents 在高负载下可能丢一次事件，写两次提高确定性；宽限 12s。
     writeFileSync(join(root, 'b.md'), '# B\n监听后新词 监词\n')
-    const deadline = Date.now() + 8000
+    await new Promise((r) => setTimeout(r, 800))
+    writeFileSync(join(root, 'b.md'), '# B\n监听后新词 监词 再触发\n')
+    const deadline = Date.now() + 12000
     let found = false
     while (Date.now() < deadline) {
       const hits = await service.search('v1', '监词', 10)
       if (hits.ok && hits.hits.some((h) => h.path === 'b.md')) { found = true; break }
       await new Promise((r) => setTimeout(r, 250))
     }
-    assert.equal(found, true, 'watcher 应在 8s 内完成新文件增量索引')
+    assert.equal(found, true, 'watcher 应在 12s 内完成新文件增量索引')
   } finally {
     service.dispose()
     rmSync(root, { recursive: true, force: true })

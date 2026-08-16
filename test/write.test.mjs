@@ -136,6 +136,60 @@ test('update: unique match enforced; backup written', async () => {
   }
 })
 
+test('setWriteMode: 只授权指定 Vault，writeMode 独立于 allowWrite', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'obw-wm-'))
+  try {
+    const initial = {
+      vaults: [
+        { id: 'v1', name: '库一', path: root, root, confirmed: true, allowWrite: false, addedAt: 1 },
+        { id: 'v2', name: '库二', path: root, root, confirmed: true, allowWrite: false, addedAt: 2 },
+      ],
+      activeVaultId: 'v1', writeMode: 'off', maxFileBytes: 1048576,
+      maxContextChars: 24000, excludeDirs: [], excludePatterns: [], backupEnabled: true, watchEnabled: false, maxSearchResults: 50,
+    }
+    const service = new VaultService({ config: makeConfig(initial), approval: fakeApproval('rejected') })
+    try {
+      const result = await service.setWriteMode('v1', true, 'ask')
+      assert.equal(result.ok, true)
+      assert.equal(service.config().writeMode, 'ask')
+      assert.equal(service.vaultById('v1').allowWrite, true)
+      assert.equal(service.vaultById('v2').allowWrite, false, '其他 Vault 不被连带授权')
+    } finally {
+      service.dispose()
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('oplog: 每次写入操作都记录结果（含拒绝）', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'obw-op-'))
+  try {
+    const oplogPath = join(root, 'ops.jsonl')
+    const ctx = writeCtx(root, { writeMode: 'off', allowWrite: true, oplogPath })
+    await createNote(ctx, 'x.md', 'x') // write_disabled
+    assert.ok(existsSync(oplogPath), '拒绝也应记录到 oplog')
+    const line = readFileSync(oplogPath, 'utf8').trim().split('\n')[0]
+    assert.ok(line.includes('write_disabled'))
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('backup: 更新前的备份内容等于旧文件内容', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'obw-bk-'))
+  try {
+    writeFileSync(join(root, 'note.md'), '甲\n乙\n')
+    const ctx = writeCtx(root, { writeMode: 'ask', allowWrite: true })
+    const result = await updateNote(ctx, 'note.md', '乙', '丙')
+    assert.equal(result.ok, true)
+    assert.ok(result.backupPath)
+    assert.equal(readFileSync(result.backupPath, 'utf8'), '甲\n乙\n')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('buildDiffPreview shows -/+ lines', () => {
   const preview = buildDiffPreview('旧行', '新行')
   assert.ok(preview.includes('- 旧行'))
