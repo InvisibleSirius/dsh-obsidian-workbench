@@ -193,6 +193,32 @@ export function openNoteAt(vaultId: string, vaultName: string, relPath: string, 
   openNoteInReader({ vaultId, vaultName, relPath, heading, startLine, endLine })
 }
 
+/** 比较当前笔记与阅读历史中的上一篇（Gate 5）：两篇全文入上下文 + 比较提问草稿。 */
+export function compareWithPrevious(): { ok: boolean; message?: string } {
+  const stack = snapshot.readerStack
+  if (stack.length < 2 || snapshot.readerIndex <= 0) {
+    return { ok: false, message: '需要先打开至少两篇笔记（可用 ← 回到上一篇）。' }
+  }
+  const current = stack[snapshot.readerIndex]
+  const previous = stack[snapshot.readerIndex - 1]
+  snapshot = {
+    ...snapshot,
+    pendingContextAdd: {
+      items: [
+        { path: previous.relPath },
+        { path: current.relPath },
+      ],
+      label: previous.relPath + ' ↔ ' + current.relPath,
+    },
+    pendingAsk: {
+      question: '请比较这两篇笔记（已加入上下文，见上方 chips）：「' + (previous.vaultName + '/' + previous.relPath) + '」与「' + (current.vaultName + '/' + current.relPath) + '」。请指出：1) 各自的核心内容与结论；2) 相同点；3) 不同点或矛盾之处；4) 可能的关联。回答引用必须使用 [vault:...] 格式。',
+      withSelection: false,
+    },
+  }
+  emit()
+  return { ok: true }
+}
+
 // ── 上下文 chips ──
 
 export async function refreshContext(sessionId: string): Promise<void> {

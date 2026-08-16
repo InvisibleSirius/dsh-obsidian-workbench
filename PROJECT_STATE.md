@@ -6,12 +6,12 @@
 ```yaml
 baseline_commit: b642e49 (chore: checkpoint Kimi-recovered web baseline)
 current_branch: main
-current_phase: Gate 5 上下文与引用
-last_completed_gate: Gate 4（检索与 Obsidian 语义全组验证+浏览器冒烟）
-last_successful_command: node --test --test-timeout=30000 test/*.test.mjs → 46/46 pass exit 0
+current_phase: Gate 6 受控写入
+last_completed_gate: Gate 5（上下文与引用；注入通道切换为 systemPrompt section）
+last_successful_command: node --test --test-timeout=30000 test/*.test.mjs → 51/51 pass exit 0
 last_exit_code: 0
-current_blocker: 无
-next_action: Gate 5：Context chips/当前笔记/heading/选中文本/两篇比较/预算/截断/来源列表/引用跳转；多 Vault 同名歧义测试；commit
+current_blocker: 无（注意：live 模型可见性验证受共享会话污染，Gate 7 生产重启后复核）
+next_action: Gate 6：受控写入全链路验收（默认关/开关/diff/审批/原子写/冲突/备份/结果记录）→ fixture 实测 → commit
 production_profile_untouched: true
 ```
 
@@ -26,13 +26,15 @@ production_profile_untouched: true
 ## 隔离开发 Profile（obsidian-dev）
 
 - 目录：`~/.dsh/profiles/obsidian-dev`；端口 3180；日志 `~/.dsh/obsidian-dev.log`；pid `~/.dsh/obsidian-dev.pid`
-- 生命周期：`node scripts/dev-profile.mjs {start|stop|status|log}`（detached 启动，进程组独立，不受工具 shell 重置影响；scripts/dev-profile.sh 委托此实现）
+- 生命周期：`node scripts/dev-profile.mjs {start|stop|status|log}`（detached 启动，进程组独立）
 - 改完 lib/ 需重启 dev 让 boot rev 更新；重启后跑 `verify:identity --live 3180`。
 
 ## 生产服务状态（持续保持）
 
 - `local.deepseek-harness-web` @ http://127.0.0.1:3080（pid 80605）— 200 OK 全程未受影响。
 - 全程不得重启/停改生产服务；不得从本会话调用 /web-restart 或 launchctl。
+- 生产服务仍运行旧版已加载插件代码（进程启动于基线前）；其 agent loop 与 dev 共享 session 存储，
+  会把 dev UI 发送的消息在旧代码路径处理（Gate 5 live 验证受此污染）。发布时由外部操作员重启生产即可加载新版。
 
 ## 生产备份
 
@@ -49,18 +51,25 @@ production_profile_untouched: true
 - 浏览器冒烟：agent-browser（CDP）；截图/产物入 .playwright-cli/（gitignored）
 - bash 工具不稳时：命令输出重定向到 /tmp 文件后用 read 工具读取；避免在命令中直接使用 CJK 字符（用 pattern 文件替代）。
 
+## 上下文注入通道结论（Gate 5 重要）
+
+- form:'notice' 的插件消息会被折叠为仅摘要的 transcript 行，模型看不到正文（实测 11 轮拒绝确认）。
+- agent/inbox/inserted + inject 与 agent/pre-step 返回值挂载，在本环境的 slot/dispatch 链上均不可靠（消息进不了决策消息表）。
+- 最终采用与 dsh-time-context/dsh-plan-mode 同类的 systemPrompt section 通道：section text 按 agent.session 渲染待注入笔记
+  （<obsidian_context>…），agent/pre-step 第 1 步 consumeAtStep 消费队列；模型必然可见（system prompt 恒入请求）。
+- 多 Vault 同名：bus/服务层全部按 vaultId+relPath 标识；单测覆盖。
+
 ## Gate 记录
 
-- Gate 0 ✔：3080 健康；备份+sha256；checkpoint b642e49；typecheck/test/build 全绿。
-  - 修复 1：VaultService dispose/ensureIndex 生命周期竞态 → d2214dc。
+- Gate 0 ✔：3080 健康；备份+sha256；checkpoint b642e49；typecheck/test/build 全绿。修复 dispose 竞态 → d2214dc。
 - Gate 1 ✔：身份契约脚本全 PASS → 47974e6、7ed7111。
-- Gate 2 ✔：obsidian-dev 隔离 profile + 冷启动验证 + stop/start 闭环 → 230fdff。
-- Gate 3 ✔：浏览器冒烟全绿；WorkbenchOverlay refreshState 修复；context-bus 8 项测试 → 5a10508。
-- Gate 4 ✔：
-  - FTS 覆盖 路径/标题/tags/frontmatter（正文不变）；rename/删除/增量 单测 → 6/6 pass
-  - VaultService.rebuild 新增/修改/删除/重命名 + fs.watch 自动索引 集成测试 → 2/2 pass
-  - Reader 反链区块（点击跳转引用源行）；搜索命中打开切片视图
-  - 修复 3：slot 桥接遇原生 <hr> 触发 React #137 无限渲染（搜索命中切出 '---' 行时崩溃）→ 映射为 div
-  - 修复 4：反链点击误传 heading 导致 "未找到标题" → 改为按引用源行号打开
-  - 浏览器验证：搜索（路径/正文命中）、标签、最近、反链链式跳转、watcher 增量（4s 内入索引）与内容回退后 0 命中
-  - 修复 5：dev profile 启动改为 detached spawn（scripts/dev-profile.mjs），免遭 shell 进程组清理
+- Gate 2 ✔：obsidian-dev 隔离 profile + 冷启动验证 → 230fdff。
+- Gate 3 ✔：浏览器冒烟全绿；refreshState 修复；context-bus 测试 → 5a10508。
+- Gate 4 ✔：FTS 路径/标题/tags 覆盖；rename/删除/增量；fs.watch 集成测试；Reader 反链；hr 桥接崩溃修复；
+  detached dev 生命周期 → 459ed1d（gate4a）、e7b0cb2。
+- Gate 5 ✔（未提交部分随本 commit）：
+  - 比较两篇（chips+比较提问草稿）live 验证；选中文本入上下文 chips live 验证；询问当前笔记/标题 live 验证。
+  - buildContextEntries 预算/截断/选中文本 单测；多 Vault 同名 readNote/context 单测。
+  - 注入通道修复：systemPrompt section + consumeAtStep（见上）；buildMessage 改为 form:'snapshot'。
+  - 引用跳转：CitationsTail 打开按钮 + openNoteAt 定位；反链点击已 live 验证跳转。
+  - 全套测试 51/51 pass。

@@ -9,16 +9,34 @@ import type { ApprovalService } from '@deepseek-ai/dsh-user-approval'
 import { Config, SETTINGS_NAMESPACE } from './vault/config.js'
 import type { WorkbenchConfig } from './vault/config.js'
 import { VaultService } from './vault/service.js'
-import { ContextBus } from './vault/context-bus.js'
+import { ContextBus, renderContextForSession, consumeAtStep } from './vault/context-bus.js'
 import { registerObsidianTools } from './vault/tools.js'
 import { registerWebRoutes } from './vault/web.js'
 
 export const name = 'obsidian-workbench'
 
 export function apply(ctx: Context): void {
-  ctx.inject(['tools', 'settings', 'webServer', 'agents', 'approval'], (scope) => {
+  // 会话级上下文注入：systemPrompt section 渲染待注入笔记（模型必然可见），
+  // agent/pre-step 第 1 步消费队列（副作用通道可靠，返回值通道经实测不可靠）。
+  const bus = new ContextBus()
+  const offPreStep = ctx.on('agent/pre-step', (async (payload: { agent: { session?: { id?: string }; id?: string }; step: number }, next: () => Promise<unknown>) => {
+    const decision = await next()
+    const sessionId = payload.agent?.session?.id ?? payload.agent?.id ?? ''
+    if (sessionId) consumeAtStep(bus, sessionId, payload.step)
+    return decision
+  }) as never)
+
+  const offDisposed = ctx.on('agent/disposed', ({ agent }: { agent: { id: string } }) => {
+    bus.clear(agent.id)
+  })
+
+  ctx.inject(['tools', 'settings', 'webServer', 'agents', 'approval', 'systemPrompt'], (scope) => {
+    scope.systemPrompt.section({
+      name: 'obsidian-context',
+      order: 90,
+      text: (sectionCtx: { agent?: { session?: { id?: string } } }) => renderContextForSession(bus, sectionCtx?.agent?.session?.id ?? ''),
+    })
     const settings = scope.settings.register(SETTINGS_NAMESPACE as unknown as SettingsNamespace, Config) as unknown as SettingsScope<WorkbenchConfig>
-    const bus = new ContextBus()
     const approvalService = scope.approval as ApprovalService
     const service = new VaultService({
       config: settings,
@@ -30,22 +48,9 @@ export function apply(ctx: Context): void {
       registerObsidianTools(scope as never, service, bus)
       registerWebRoutes(scope as never, service, bus)
 
-      // 会话级上下文注入：下一条用户消息入队前把 UI 勾选的笔记片段注入该会话。
-      const offInbox = scope.on('agent/inbox/inserted', ({ agent }: { agent: { id: string; inject(message: unknown): void } }) => {
-        const entries = bus.take(agent.id)
-        if (!entries.length) return
-        const message = bus.buildMessage(entries)
-        if (message) {
-          try {
-            agent.inject(message)
-          } catch (error) {
-            scope.logger?.warn?.('[obsidian-workbench] 上下文注入失败：' + String((error as Error)?.message ?? error))
-          }
-        }
-      })
-
       return () => {
-        offInbox()
+        offDisposed()
+        offPreStep()
         service.dispose()
       }
     })

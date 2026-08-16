@@ -5,7 +5,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { useSyncExternalStore } from 'react'
 import { apiGet, noteUrl, fetchAttachment, enc } from '../api.js'
-import { getSnapshot, subscribe, toggleRight, readerBack, readerForward, setSelectionText, setPendingAsk, setPendingContextAdd, openNoteInReader } from '../store.js'
+import { getSnapshot, subscribe, toggleRight, readerBack, readerForward, setSelectionText, setPendingAsk, setPendingContextAdd, openNoteInReader, compareWithPrevious } from '../store.js'
 import { renderMarkdownLines } from '../../shared/mdrender.js'
 import type { MdNode } from '../../shared/mdrender.js'
 
@@ -151,11 +151,16 @@ export function Reader(): React.ReactElement {
       line = before.split('\n').length
     }
     setSelectionText(selected)
+    // 选中文本作为 selection 条目加入上下文（chips 可见、注入带引用与行号）
+    setPendingContextAdd({
+      items: [{ path: data.relPath, selectionText: selected, startLine: line }],
+      label: data.relPath + '（选中文本）',
+    })
     setPendingAsk({
-      question: '请分析我在笔记中选中的这段文字（见已加入上下文的选中文本，来源行 ' + line + ' 附近）：\n\n' + selected.slice(0, 3000),
+      question: '请分析我在笔记「' + data.title + '」中选中的这段文字（选中文本已加入上下文，见上方 chips，来源 ' + data.relPath + ' 第 ' + line + ' 行附近）并回答我的问题：',
       withSelection: true,
     })
-    showToast('已准备“询问选中文本”，请在输入框发送。')
+    showToast('已准备“询问选中文本”：选中文本已加入上下文，请在输入框补充问题后发送。')
   }
 
   const addFullNote = (): void => {
@@ -264,6 +269,15 @@ export function Reader(): React.ReactElement {
       React.createElement('button', { className: 'obw-btn', onClick: askNote, disabled: !data }, '询问当前笔记'),
       React.createElement('button', { className: 'obw-btn', onClick: () => askHeading(headingFromSelection()), disabled: !data }, '询问当前标题'),
       React.createElement('button', { className: 'obw-btn', onClick: onSelectText, disabled: !data }, '询问选中文本'),
+      React.createElement('button', {
+        className: 'obw-btn',
+        disabled: !data || snap.readerIndex <= 0,
+        title: snap.readerIndex <= 0 ? '先在阅读器中打开至少两篇笔记' : '与上一篇打开的笔记比较（两篇全文加入上下文并生成比较提问）',
+        onClick: () => {
+          const res = compareWithPrevious()
+          if (!res.ok) showToast(res.message ?? '无法比较')
+        },
+      }, '比较两篇'),
       React.createElement('button', { className: 'obw-btn', onClick: copyLocator, disabled: !data }, '复制定位'),
       React.createElement('button', {
         className: 'obw-btn',
