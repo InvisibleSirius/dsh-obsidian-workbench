@@ -4,7 +4,7 @@
  */
 import React, { useEffect, useRef } from 'react'
 import { useSyncExternalStore } from 'react'
-import { getSnapshot, subscribe, toggleLeft, toggleRight, setLeftWidth, setRightWidth } from '../store.js'
+import { getSnapshot, subscribe, toggleLeft, toggleRight, setLeftWidth, setRightWidth, refreshState } from '../store.js'
 import { NavPanel } from './NavPanel.js'
 import { Reader } from './Reader.js'
 
@@ -44,6 +44,11 @@ function Resizer(props: { side: 'left' | 'right'; current: number; onChange(w: n
 
 export function WorkbenchOverlay(): React.ReactElement {
   const snap = useSyncExternalStore(subscribe, getSnapshot)
+
+  // 挂载时拉取 Vault/配置状态（此前无人调用 refreshState，抽屉永远显示“尚未配置 Vault”）
+  React.useEffect(() => {
+    void refreshState()
+  }, [])
 
   return React.createElement('div', { style: { position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 1490 } },
     snap.leftOpen && React.createElement('div', {
