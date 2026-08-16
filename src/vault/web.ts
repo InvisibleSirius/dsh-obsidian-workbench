@@ -1,0 +1,355 @@
+/**
+ * Client 面板 HTTP API：/obsidian-workbench/*（prefix 路由）。
+ * 全部端点复用 VaultService 的授权与路径防护；只读为主，写入仅经由受控通道。
+ */
+import type { VaultService } from './service.js'
+import type { ContextBus } from './context-bus.js'
+import { normalizeRelPath, PathError } from './paths.js'
+import { mkdirSync, readdirSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { homedir } from 'node:os'
+
+interface WebScope {
+  webServer: {
+    register(route: { kind: 'exact' | 'prefix'; path: string; handler(req: unknown, res: unknown): void | Promise<void> }): () => void
+  }
+  effect(fn: () => () => void): void
+}
+
+type Req = {
+  method?: string
+  url?: string
+  headers?: Record<string, string | string[] | undefined>
+  on(event: string, cb: (chunk: unknown) => void): void
+  destroy(): void
+}
+
+type Res = {
+  writeHead(status: number, headers: Record<string, string>): void
+  end(body: string | Buffer): void
+}
+
+function sendJson(res: Res, status: number, payload: unknown): void {
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+  res.end(JSON.stringify(payload))
+}
+
+function sendBuffer(res: Res, status: number, mediaType: string, bytes: Buffer): void {
+  res.writeHead(status, { 'content-type': mediaType, 'cache-control': 'no-store', 'content-length': String(bytes.length) })
+  res.end(bytes)
+}
+
+function readBody(req: Req, maxBytes: number): Promise<string> {
+  return new Promise((resolveBody, rejectBody) => {
+    const chunks: Buffer[] = []
+    let size = 0
+    req.on('data', (chunkRaw: unknown) => {
+      const chunk = chunkRaw as Buffer
+      size += chunk.length
+      if (size > maxBytes) {
+        rejectBody(new Error('body too large'))
+        try {
+          req.destroy()
+        } catch {
+          /* ignore */
+        }
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on('end', () => resolveBody(Buffer.concat(chunks).toString('utf8')))
+    req.on('error', rejectBody)
+  })
+}
+
+export function registerWebRoutes(scope: WebScope, service: VaultService, bus: ContextBus): void {
+  const route = (path: string, handler: (req: Req, res: Res, query: URLSearchParams) => void | Promise<void>): void => {
+    scope.effect(() => scope.webServer.register({
+      kind: 'prefix',
+      path,
+      handler: async (req: unknown, res: unknown) => {
+        try {
+          await handler(req as Req, res as Res, new URLSearchParams(((req as Req).url ?? '').split('?')[1] ?? ''))
+        } catch (error) {
+          sendJson(res as Res, 500, { ok: false, code: 'server_error', message: String((error as Error)?.message ?? error) })
+        }
+      },
+    }))
+  }
+
+  const activeOr = (vaultId: string | null): ReturnType<VaultService['vaultById']> => {
+    const vault = vaultId ? service.vaultById(vaultId) : null
+    return vault ?? service.activeVault()
+  }
+
+  route('/obsidian-workbench/health', (_req, res) => {
+    sendJson(res, 200, { ok: true, service: 'dsh-obsidian-workbench', version: '0.1.0', pid: process.pid })
+  })
+
+  route('/obsidian-workbench/state', (_req, res) => {
+    const cfg = service.config()
+    const active = service.activeVault()
+    sendJson(res, 200, {
+      ok: true,
+      activeVaultId: active?.id ?? '',
+      writeMode: cfg.writeMode,
+      maxContextChars: cfg.maxContextChars,
+      maxFileBytes: cfg.maxFileBytes,
+      vaults: cfg.vaults.map((v) => ({
+        id: v.id,
+        name: v.name,
+        path: v.path,
+        confirmed: v.confirmed,
+        allowWrite: v.allowWrite,
+        active: active?.id === v.id,
+        stats: service.indexStatus(v.id),
+      })),
+    })
+  })
+
+  route('/obsidian-workbench/discover', (_req, res) => {
+    const candidates: { path: string; name: string }[] = []
+    const seen = new Set<string>()
+    const scan = (dir: string): void => {
+      let entries
+      try {
+        entries = readdirSync(dir, { withFileTypes: true })
+      } catch {
+        return
+      }
+      for (const entry of entries) {
+        if (!entry.isDirectory()) continue
+        const abs = join(dir, entry.name)
+        if (entry.name.startsWith('.')) continue
+        const key = abs
+        if (seen.has(key)) continue
+        seen.add(key)
+        try {
+          if (readdirSync(abs).includes('.obsidian')) {
+            candidates.push({ path: abs, name: entry.name })
+          }
+        } catch {
+          /* skip */
+        }
+      }
+    }
+    try {
+      scan(join(homedir(), 'Documents'))
+      scan(join(homedir(), 'Library', 'Mobile Documents', 'iCloud~md~obsidian', 'Documents'))
+      scan(join(homedir(), 'Desktop'))
+    } catch {
+      /* ignore */
+    }
+    sendJson(res, 200, { ok: true, candidates })
+  })
+
+  route('/obsidian-workbench/vaults', async (req, res) => {
+    if (req.method !== 'POST') return sendJson(res, 405, { ok: false, code: 'method', message: '仅支持 POST' })
+    try {
+      const body = JSON.parse(await readBody(req, 64 * 1024)) as {
+        action?: string
+        path?: string
+        name?: string
+        confirm?: boolean
+        id?: string
+      }
+      if (body.action === 'add') {
+        const result = await service.addVault(body.path ?? '', body.name ?? '', body.confirm === true)
+        return sendJson(res, result.ok ? 200 : 400, result)
+      }
+      if (body.action === 'remove') {
+        const result = await service.removeVault(body.id ?? '')
+        return sendJson(res, result.ok ? 200 : 400, result)
+      }
+      if (body.action === 'activate') {
+        const result = await service.activateVault(body.id ?? '')
+        return sendJson(res, result.ok ? 200 : 400, result)
+      }
+      return sendJson(res, 400, { ok: false, code: 'invalid_action', message: '未知 action' })
+    } catch (error) {
+      return sendJson(res, 400, { ok: false, code: 'bad_request', message: String((error as Error)?.message ?? error) })
+    }
+  })
+
+  route('/obsidian-workbench/index', async (req, res) => {
+    if (req.method !== 'POST') return sendJson(res, 405, { ok: false, code: 'method', message: '仅支持 POST' })
+    try {
+      const body = JSON.parse(await readBody(req, 16 * 1024)) as { action?: string; vault_id?: string }
+      const vault = activeOr(body.vault_id ?? null)
+      if (!vault) return sendJson(res, 400, { ok: false, code: 'no_vault', message: '未配置任何 Vault。' })
+      const result = await service.rebuild(vault.id)
+      return sendJson(res, result.ok ? 200 : 400, result)
+    } catch (error) {
+      return sendJson(res, 400, { ok: false, code: 'bad_request', message: String((error as Error)?.message ?? error) })
+    }
+  })
+
+  route('/obsidian-workbench/tree', async (_req, res, query) => {
+    const vault = activeOr(query.get('vault') ?? null)
+    if (!vault) return sendJson(res, 400, { ok: false, code: 'no_vault', message: '未配置任何 Vault。' })
+    const result = await service.tree(vault.id, query.get('path') ?? '')
+    return sendJson(res, result.ok ? 200 : 400, result)
+  })
+
+  route('/obsidian-workbench/note', async (_req, res, query) => {
+    const vault = activeOr(query.get('vault') ?? null)
+    if (!vault) return sendJson(res, 400, { ok: false, code: 'no_vault', message: '未配置任何 Vault。' })
+    const result = await service.readNote(vault.id, query.get('path') ?? '', {
+      heading: query.get('heading') ?? undefined,
+      startLine: query.get('startLine') ? Number(query.get('startLine')) : undefined,
+      endLine: query.get('endLine') ? Number(query.get('endLine')) : undefined,
+      maxChars: query.get('maxChars') ? Number(query.get('maxChars')) : undefined,
+    })
+    return sendJson(res, result.ok ? 200 : 400, result)
+  })
+
+  route('/obsidian-workbench/search', async (_req, res, query) => {
+    const vault = activeOr(query.get('vault') ?? null)
+    if (!vault) return sendJson(res, 400, { ok: false, code: 'no_vault', message: '未配置任何 Vault。' })
+    const result = await service.search(vault.id, query.get('q') ?? '', Number(query.get('limit') ?? '0'))
+    return sendJson(res, result.ok ? 200 : 400, result)
+  })
+
+  route('/obsidian-workbench/outline', async (_req, res, query) => {
+    const vault = activeOr(query.get('vault') ?? null)
+    if (!vault) return sendJson(res, 400, { ok: false, code: 'no_vault', message: '未配置任何 Vault。' })
+    const result = await service.outline(vault.id, query.get('path') ?? '')
+    return sendJson(res, result.ok ? 200 : 400, result)
+  })
+
+  route('/obsidian-workbench/backlinks', async (_req, res, query) => {
+    const vault = activeOr(query.get('vault') ?? null)
+    if (!vault) return sendJson(res, 400, { ok: false, code: 'no_vault', message: '未配置任何 Vault。' })
+    const result = await service.backlinks(vault.id, query.get('path') ?? '')
+    return sendJson(res, result.ok ? 200 : 400, result)
+  })
+
+  route('/obsidian-workbench/tags', async (_req, res, query) => {
+    const vault = activeOr(query.get('vault') ?? null)
+    if (!vault) return sendJson(res, 400, { ok: false, code: 'no_vault', message: '未配置任何 Vault。' })
+    const result = await service.tags(vault.id)
+    return sendJson(res, result.ok ? 200 : 400, result)
+  })
+
+  route('/obsidian-workbench/metadata', async (_req, res, query) => {
+    const vault = activeOr(query.get('vault') ?? null)
+    if (!vault) return sendJson(res, 400, { ok: false, code: 'no_vault', message: '未配置任何 Vault。' })
+    const result = await service.metadata(vault.id, query.get('path') ?? '')
+    return sendJson(res, result.ok ? 200 : 400, result)
+  })
+
+  route('/obsidian-workbench/recent', async (_req, res, query) => {
+    const vault = activeOr(query.get('vault') ?? null)
+    if (!vault) return sendJson(res, 400, { ok: false, code: 'no_vault', message: '未配置任何 Vault。' })
+    const result = await service.recent(vault.id, Number(query.get('limit') ?? '20'))
+    return sendJson(res, result.ok ? 200 : 400, result)
+  })
+
+  route('/obsidian-workbench/attachments', async (_req, res, query) => {
+    const vault = activeOr(query.get('vault') ?? null)
+    if (!vault) return sendJson(res, 400, { ok: false, code: 'no_vault', message: '未配置任何 Vault。' })
+    const result = await service.attachments(vault.id, query.get('path') ?? '')
+    return sendJson(res, result.ok ? 200 : 400, result)
+  })
+
+  route('/obsidian-workbench/attachment', async (_req, res, query) => {
+    const vault = activeOr(query.get('vault') ?? null)
+    if (!vault) return sendJson(res, 400, { ok: false, code: 'no_vault', message: '未配置任何 Vault。' })
+    const result = await service.readAttachment(vault.id, query.get('path') ?? '')
+    if (!result.ok) return sendJson(res, 400, result)
+    return sendBuffer(res, 200, result.mediaType, result.bytes)
+  })
+
+  route('/obsidian-workbench/open-note', async (req, res, query) => {
+    const vault = activeOr(query.get('vault') ?? null)
+    if (!vault) return sendJson(res, 400, { ok: false, code: 'no_vault', message: '未配置任何 Vault。' })
+    const result = await service.openNote(vault.id, query.get('path') ?? '', query.get('heading') ?? undefined)
+    return sendJson(res, result.ok ? 200 : 400, result)
+  })
+
+  route('/obsidian-workbench/context', async (req, res, query) => {
+    const session = String(query.get('session') ?? '')
+    if (req.method === 'GET') {
+      const entries = session ? bus.list(session) : []
+      const total = entries.reduce((acc, e) => acc + e.chars, 0)
+      return sendJson(res, 200, { ok: true, session, entries, totalChars: total, budgetChars: service.config().maxContextChars })
+    }
+    if (req.method === 'POST') {
+      try {
+        const body = JSON.parse(await readBody(req, 512 * 1024)) as {
+          action?: 'add' | 'remove' | 'clear'
+          vault_id?: string
+          items?: { path: string; heading?: string; startLine?: number; endLine?: number; selectionText?: string }[]
+          index?: number
+        }
+        if (!session) return sendJson(res, 400, { ok: false, code: 'no_session', message: '缺少 session' })
+        if (body.action === 'clear') {
+          bus.clear(session)
+          return sendJson(res, 200, { ok: true, entries: [], totalChars: 0 })
+        }
+        if (body.action === 'remove') {
+          const entries = bus.remove(session, body.index ?? -1)
+          return sendJson(res, 200, { ok: true, entries, totalChars: entries.reduce((acc, e) => acc + e.chars, 0) })
+        }
+        if (body.action === 'add') {
+          const vault = activeOr(body.vault_id ?? null)
+          if (!vault) return sendJson(res, 400, { ok: false, code: 'no_vault', message: '未配置任何 Vault。' })
+          const items = Array.isArray(body.items) && body.items.length ? body.items : []
+          if (!items.length) return sendJson(res, 400, { ok: false, code: 'no_items', message: 'items 为空' })
+          const built = await service.buildContextEntries(vault.id, items, service.config().maxContextChars)
+          if (!built.ok) return sendJson(res, 400, built)
+          for (const entry of built.entries) bus.add(session, entry)
+          const entries = bus.list(session)
+          return sendJson(res, 200, { ok: true, entries, totalChars: entries.reduce((acc, e) => acc + e.chars, 0), budgetChars: service.config().maxContextChars })
+        }
+        return sendJson(res, 400, { ok: false, code: 'invalid_action', message: '未知 action' })
+      } catch (error) {
+        return sendJson(res, 400, { ok: false, code: 'bad_request', message: String((error as Error)?.message ?? error) })
+      }
+    }
+    return sendJson(res, 405, { ok: false, code: 'method', message: '仅支持 GET/POST' })
+  })
+
+  route('/obsidian-workbench/settings', async (req, res) => {
+    if (req.method === 'GET') {
+      const cfg = service.config()
+      return sendJson(res, 200, {
+        ok: true,
+        writeMode: cfg.writeMode,
+        maxContextChars: cfg.maxContextChars,
+        maxFileBytes: cfg.maxFileBytes,
+        backupEnabled: cfg.backupEnabled,
+        watchEnabled: cfg.watchEnabled,
+        excludeDirs: cfg.excludeDirs,
+        excludePatterns: cfg.excludePatterns,
+      })
+    }
+    if (req.method === 'POST') {
+      try {
+        const body = JSON.parse(await readBody(req, 64 * 1024)) as Record<string, unknown>
+        const patch: Record<string, unknown> = {}
+        if (typeof body.writeMode === 'string' && (body.writeMode === 'off' || body.writeMode === 'ask')) patch.writeMode = body.writeMode
+        if (typeof body.maxContextChars === 'number') patch.maxContextChars = Math.min(Math.max(body.maxContextChars, 1000), 200000)
+        if (typeof body.backupEnabled === 'boolean') patch.backupEnabled = body.backupEnabled
+        if (typeof body.watchEnabled === 'boolean') patch.watchEnabled = body.watchEnabled
+        const cfg = await service.saveConfig(patch as never)
+        return sendJson(res, 200, { ok: true, writeMode: cfg.writeMode, maxContextChars: cfg.maxContextChars, backupEnabled: cfg.backupEnabled, watchEnabled: cfg.watchEnabled })
+      } catch (error) {
+        return sendJson(res, 400, { ok: false, code: 'bad_request', message: String((error as Error)?.message ?? error) })
+      }
+    }
+    return sendJson(res, 405, { ok: false, code: 'method', message: '仅支持 GET/POST' })
+  })
+
+  route('/obsidian-workbench/vault-write', async (req, res) => {
+    if (req.method !== 'POST') return sendJson(res, 405, { ok: false, code: 'method', message: '仅支持 POST' })
+    try {
+      const body = JSON.parse(await readBody(req, 64 * 1024)) as { vault_id?: string; allowWrite?: boolean; writeMode?: 'off' | 'ask' }
+      const cfg = service.config()
+      const result = await service.setWriteMode(body.vault_id ?? '', body.allowWrite === true, body.writeMode === 'ask' ? 'ask' : cfg.writeMode)
+      return sendJson(res, result.ok ? 200 : 400, result)
+    } catch (error) {
+      return sendJson(res, 400, { ok: false, code: 'bad_request', message: String((error as Error)?.message ?? error) })
+    }
+  })
+}

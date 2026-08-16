@@ -1,0 +1,165 @@
+/**
+ * dsh-obsidian-workbench client 插件。
+ * 注册点：
+ *  - shell.overlay（list）：左右抽屉 + 悬浮开关按钮（不触碰任何 core 布局）
+ *  - conversation.input.left（list）：打开工作台的输入框按钮
+ *  - conversation.input.dock（list）：上下文 chips + 预算条
+ *  - conversation.chat.turnTail（chain）：回答中的 [vault:...] 来源卡片
+ *  - settings.section（list）：Vault 配置页
+ *  - sidebar.footer.action（list）：侧栏底部入口按钮
+ */
+import { WorkbenchOverlay } from './ui/Workbench.js'
+import { InputButton } from './ui/InputButton.js'
+import { ContextDock } from './ui/ContextDock.js'
+import { CitationsTail, citationsDefinition, selectVaultCitations } from './ui/CitationsTail.js'
+import { SettingsPage } from './ui/SettingsPage.js'
+import { FooterButton } from './ui/FooterButton.js'
+
+interface ClientContext {
+  slots: {
+    inject(name: string, factory: () => () => void): () => void
+    register(options: Record<string, unknown>, component: unknown): () => void
+  }
+  conversationEvents?: { register(def: unknown): () => void }
+  effect(fn: () => void | (() => void), label?: string): void
+  on?(event: string, listener: (...args: any[]) => void): () => void
+}
+
+export const inject = ['slots', 'conversationEvents']
+
+export const CSS = [
+  '.obw-root { all: initial; }',
+  '.obw-drawer { position: fixed; top: 0; bottom: 0; z-index: 1500; display: flex; flex-direction: column;',
+  "background: var(--dsw-alias-bg-layer-1, #17181d); border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.12));",
+  'box-shadow: 0 12px 40px rgba(0,0,0,.35); font-size: 13px; color: var(--dsw-alias-label-primary, #f4f4f5); }',
+  '.obw-drawer-left { left: 0; border-left: none; }',
+  '.obw-drawer-right { right: 0; border-right: none; }',
+  '.obw-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.12)); flex: none; }',
+  '.obw-title { font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }',
+  '.obw-btn { border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.16)); background: var(--dsw-alias-bg-layer-2, #20222a);',
+  'color: var(--dsw-alias-label-primary, #f4f4f5); border-radius: 8px; padding: 3px 9px; font-size: 12px; cursor: pointer; white-space: nowrap; }',
+  '.obw-btn:hover { border-color: var(--dsw-alias-brand-primary, #79a9ff); }',
+  '.obw-btn:disabled { opacity: .45; cursor: default; }',
+  '.obw-btn-danger { color: var(--dsw-alias-state-error-primary, #ff8686); }',
+  '.obw-scroll { flex: 1; overflow-y: auto; padding: 8px; }',
+  '.obw-row { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 7px; cursor: pointer; }',
+  '.obw-row:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.16)); }',
+  '.obw-row-active { background: color-mix(in srgb, var(--dsw-alias-brand-primary, #79a9ff) 14%, transparent); }',
+  '.obw-dir { color: var(--dsw-alias-label-secondary, #b8bbc2); }',
+  '.obw-file { color: var(--dsw-alias-label-primary, #f4f4f5); }',
+  '.obw-muted { color: var(--dsw-alias-label-tertiary, #8b8f98); font-size: 11px; }',
+  '.obw-tabs { display: flex; gap: 2px; padding: 6px 8px; border-bottom: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.1)); }',
+  '.obw-tab { padding: 3px 10px; border-radius: 7px; cursor: pointer; font-size: 12px; color: var(--dsw-alias-label-secondary, #b8bbc2); }',
+  '.obw-tab-active { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.2)); color: var(--dsw-alias-label-primary, #f4f4f5); }',
+  '.obw-input { width: 100%; box-sizing: border-box; background: var(--dsw-alias-bg-layer-2, #20222a); color: var(--dsw-alias-label-primary, #f4f4f5);',
+  'border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.16)); border-radius: 8px; padding: 5px 9px; font-size: 12px; outline: none; }',
+  '.obw-input:focus { border-color: var(--dsw-alias-brand-primary, #79a9ff); }',
+  '.obw-resizer { position: absolute; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 2; }',
+  '.obw-resizer-left { right: -3px; }',
+  '.obw-resizer-right { left: -3px; }',
+  '.obw-toggle { position: fixed; z-index: 1499; top: 50%; width: 30px; height: 56px; transform: translateY(-50%);',
+  'border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.16)); background: var(--dsw-alias-bg-layer-2, #23252d);',
+  'color: var(--dsw-alias-label-secondary, #b8bbc2); border-radius: 0 10px 10px 0; cursor: pointer; font-size: 12px; padding: 0; }',
+  '.obw-toggle-left { left: 0; }',
+  '.obw-toggle-right { right: 0; border-radius: 10px 0 0 10px; }',
+  '.obw-toggle:hover { color: var(--dsw-alias-brand-primary, #79a9ff); }',
+  '.obw-reader { display: flex; flex-direction: column; height: 100%; }',
+  '.obw-md { padding: 4px 14px 28px; line-height: 1.65; overflow-wrap: anywhere; }',
+  '.obw-md h1,.obw-md h2,.obw-md h3,.obw-md h4,.obw-md h5,.obw-md h6 { margin: 14px 0 6px; line-height: 1.3; }',
+  '.obw-md h1 { font-size: 20px; border-bottom: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.14)); padding-bottom: 4px; }',
+  '.obw-md h2 { font-size: 17px; } .obw-md h3 { font-size: 15px; }',
+  '.obw-md p { margin: 5px 0; }',
+  '.obw-md pre { background: var(--dsw-alias-bg-layer-2, #1c1e24); border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.1)); border-radius: 9px; padding: 9px 11px; overflow-x: auto; }',
+  '.obw-md code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: rgba(128,128,128,.14); border-radius: 4px; padding: 0 4px; }',
+  '.obw-md pre code { background: none; padding: 0; }',
+  '.obw-md blockquote { border-left: 3px solid var(--dsw-alias-brand-primary, #79a9ff); margin: 6px 0; padding: 2px 10px; color: var(--dsw-alias-label-secondary, #b8bbc2); background: rgba(128,128,128,.06); }',
+  '.obw-md table { border-collapse: collapse; margin: 8px 0; font-size: 12px; }',
+  '.obw-md th,.obw-md td { border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.18)); padding: 4px 9px; }',
+  '.obw-md ul,.obw-md ol { margin: 4px 0; padding-left: 22px; }',
+  '.obw-md a { color: var(--dsw-alias-brand-primary, #79a9ff); cursor: pointer; text-decoration: none; }',
+  '.obw-md a:hover { text-decoration: underline; }',
+  '.obw-md hr { border: none; border-top: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.16)); margin: 10px 0; }',
+  '.obw-md span[data-tag] { color: var(--dsw-alias-brand-primary, #79a9ff); background: color-mix(in srgb, var(--dsw-alias-brand-primary, #79a9ff) 12%, transparent); border-radius: 6px; padding: 0 5px; font-size: 11px; }',
+  '.obw-frontmatter { border: 1px dashed var(--dsw-alias-border-l2, rgba(255,255,255,.22)); border-radius: 9px; padding: 7px 10px; margin-bottom: 10px; font-size: 12px; background: rgba(128,128,128,.05); }',
+  '.obw-fm-title { color: var(--dsw-alias-label-tertiary, #8b8f98); font-size: 11px; margin-bottom: 4px; }',
+  '.obw-fm-key { color: var(--dsw-alias-label-secondary, #b8bbc2); margin-right: 8px; font-family: ui-monospace, Menlo, monospace; }',
+  '.obw-toc { border-bottom: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.1)); padding: 6px 10px; display: flex; gap: 6px; flex-wrap: wrap; }',
+  '.obw-toc-item { font-size: 11px; cursor: pointer; color: var(--dsw-alias-label-secondary, #b8bbc2); border-radius: 6px; padding: 1px 7px; }',
+  '.obw-toc-item:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.16)); }',
+  '.obw-chipbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 2px 0; }',
+  '.obw-chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.18));',
+  'background: var(--dsw-alias-bg-layer-2, #20222a); border-radius: 999px; padding: 2px 8px 2px 10px; font-size: 11px; max-width: 340px; }',
+  '.obw-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
+  '.obw-chip-x { cursor: pointer; color: var(--dsw-alias-label-tertiary, #8b8f98); font-size: 12px; padding: 0 2px; }',
+  '.obw-chip-x:hover { color: var(--dsw-alias-state-error-primary, #ff8686); }',
+  '.obw-budget { font-size: 11px; color: var(--dsw-alias-label-tertiary, #8b8f98); white-space: nowrap; }',
+  '.obw-budget-over { color: var(--dsw-alias-state-warn-primary, #d29922); }',
+  '.obw-cite { border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.16)); border-radius: 10px; padding: 6px 10px; margin: 4px 0; display: flex; gap: 8px; align-items: center; background: var(--dsw-alias-bg-layer-2, #20222a); }',
+  '.obw-cite-path { font-family: ui-monospace, Menlo, monospace; font-size: 11px; color: var(--dsw-alias-label-secondary, #b8bbc2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }',
+  '.obw-actions { display: flex; gap: 6px; flex-wrap: wrap; padding: 6px 10px; border-top: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.1)); }',
+  '.obw-pathbar { font-family: ui-monospace, Menlo, monospace; font-size: 11px; color: var(--dsw-alias-label-tertiary, #8b8f98); padding: 4px 10px; border-bottom: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.08)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }',
+  '.obw-warn { color: var(--dsw-alias-state-warn-primary, #d29922); font-size: 11px; padding: 2px 10px; }',
+].join('\n')
+
+export function apply(ctx: ClientContext): void {
+  const tag = document.createElement('style')
+  tag.textContent = CSS
+  document.head.append(tag)
+
+  ctx.effect(() => {
+    const offDef = ctx.conversationEvents
+      ? ctx.conversationEvents.register(citationsDefinition)
+      : () => {}
+
+    const offOverlay = ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+      name: 'shell.overlay',
+      id: 'obsidian-workbench-overlay',
+      order: 90,
+      label: 'Obsidian 研究工作台',
+    }, WorkbenchOverlay))
+
+    const offInput = ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
+      name: 'conversation.input.left',
+      id: 'obsidian-workbench-input',
+      order: 15,
+      label: 'Obsidian 笔记',
+    }, InputButton))
+
+    const offDock = ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+      name: 'conversation.input.dock',
+      id: 'obsidian-workbench-context',
+      order: 10,
+      label: 'Obsidian 上下文',
+    }, ContextDock))
+
+    const offTail = ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register({
+      name: 'conversation.chat.turnTail',
+      select: selectVaultCitations,
+    }, CitationsTail))
+
+    const offSettings = ctx.slots.inject('settings.section', () => ctx.slots.register({
+      name: 'settings.section',
+      id: 'obsidian-workbench-settings',
+      order: 55,
+      label: 'Obsidian 工作台',
+    }, SettingsPage))
+
+    const offFooter = ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
+      name: 'sidebar.footer.action',
+      id: 'obsidian-workbench-footer',
+      order: 30,
+      label: 'Obsidian 笔记',
+    }, FooterButton))
+
+    return () => {
+      offDef()
+      offOverlay()
+      offInput()
+      offDock()
+      offTail()
+      offSettings()
+      offFooter()
+      tag.remove()
+    }
+  }, 'dsh-obsidian-workbench: client registration')
+}

@@ -1,0 +1,5 @@
+node_modules/
+lib/
+*.tgz
+fixtures/vault/*.md
+.DS_Store

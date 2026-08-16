@@ -1,0 +1,5 @@
+# dsh-obsidian-workbench bundle layer.
+# Host 半端：tools + settings + webServer + agents + approval 插件；Client 半端：shell.overlay 抽屉等 slot 注册。
+- insert:
+    - id: obsidian-workbench
+      name: 'dsh-obsidian-workbench'
