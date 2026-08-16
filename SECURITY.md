@@ -6,7 +6,7 @@ Vault 可能包含案件资料、个人信息与未公开论文。本插件将�
 
 1. **Harness 本地读取了什么**：只有用户明确授权的 Vault、被工具/UI 请求的具体文件；整库读取只在索引走查时发生，索引文件仅存本机。
 2. **插件索引了什么**：~/.dsh/storages/obsidian-workbench/<vaultId>.db（文件路径、标题、结构、全文 FTS 副本）。纯本地，不上传。
-3. **什么会发送给模型提供方**：仅在 (a) 模型调用 obsidian_read_note / get_context / search 等工具的返回内容；(b) 用户在 chips 中明确加入上下文的片段（界面展示字符数与截断标记）随下一条消息注入。不默认把任何 Vault 内容放入系统提示词或每轮对话。
+3. **什么会发送给模型提供方**：仅在 (a) 模型调用 obsidian_read_note / get_context / search 等工具的返回内容；(b) 用户在 chips 中明确加入上下文的片段（界面展示字符数与截断标记）随下一条消息注入。注入实现：systemPrompt section 按会话渲染待注入条目，agent/pre-step 第 1 步消费队列（仅该会话、仅下一轮、消费即清空）；不默认把任何 Vault 内容放入每轮对话。
 
 ## 防护清单（实现位置）
 

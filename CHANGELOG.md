@@ -1,5 +1,45 @@
 # CHANGELOG — dsh-obsidian-workbench
 
+## 1.0.0-rc.0（2026-08-17）v1.0 Release Candidate
+
+### 本版本修复（Gate 0-7 连续推进）
+
+- Gate 0 修复：VaultService dispose/ensureIndex 生命周期竞态（索引定时器/DB 在 dispose 后泄漏，测试挂起）
+- Gate 1：插件身份契约脚本 scripts/verify-plugin-identity.mjs（包名/注册 ID/patch/banner/profile/boot 全链路比对）
+- Gate 2：obsidian-dev 隔离开发 profile + detached 生命周期脚本（scripts/dev-profile.mjs，进程组独立）
+- Gate 3 修复：WorkbenchOverlay 挂载时 refreshState（此前抽屉永远显示“尚未配置 Vault”）
+- Gate 4：
+  - FTS 覆盖路径/标题/frontmatter tags（正文检索不变，docs.raw 保持纯原文）
+  - Reader 新增反链区块（点击跳转引用源行）
+  - 修复 slot 桥接遇原生 <hr> 触发 React #137 无限渲染（搜索命中切片视图崩溃）→ 映射为 div
+  - 修复反链点击误传 heading 导致“未找到标题”→ 改为按引用源行号打开
+- Gate 5：
+  - 新增“比较两篇”（两篇全文入上下文 + 比较提问草稿）
+  - 选中文本改为 selection 条目入上下文 chips（带引用与行号），不再只塞草稿
+  - 上下文注入通道重构：form:'notice' 会被折叠为仅摘要 transcript 行、模型不可见（实测）；
+    agent/inbox + pre-step 返回值挂载在本环境 dispatch 链不可靠；
+    最终采用 systemPrompt section（与 dsh-time-context/dsh-plan-mode 同通道）+ agent/pre-step 第 1 步消费队列，
+    buildMessage 改 form:'snapshot'
+  - 多 Vault 同名文件歧义：bus/服务层全部按 vaultId+relPath 标识
+- Gate 6：
+  - gateMode 拒绝与冲突结果写入 oplog（操作结果全量记录）
+  - append/update 返回 backupPath（此前备份路径丢失）
+  - watcher 测试加固（macOS fsevents 偶发丢事件：双写+12s 宽限）
+- Gate 7：
+  - 发布脚本 scripts/release-production.sh 与回滚脚本 scripts/rollback-production.sh
+    （备份+sha256、基线校验、固定版本安装、身份检查、仅一次重启、健康检查、失败自动回滚；
+    在 obsidian-verify 克隆 profile 上成功路径/失败路径/回滚路径全部演练通过）
+  - 修复发布脚本健康检查的 bash 陷阱（! printf | grep -q 在 pipefail 下语义错乱）
+  - dev-profile 启动自愈：端口被孤儿进程占用时清理后再起
+  - 新增 lint 门禁（lib 产物 node --check，24 文件）
+  - 版本号 1.0.0-rc.0；TEST_REPORT/RELEASE_CHECKLIST/ROADMAP 全量更新
+
+### 测试
+
+- 54 项测试（paths/markdown/citations/mdrender/indexer/service-index/context-bus/context-entries/write）
+- typecheck 0 errors；lint 0 failed；打包产物安装副本上同样 54/54
+- 打包产物冷启动 ×3、安装/卸载、浏览器冒烟、发布/回滚演练全部通过（详见 TEST_REPORT.md）
+
 ## 0.1.0（2026-08-16）第一阶段纵向切片
 
 ### 新增
@@ -8,27 +48,10 @@
 - 设置命名空间 obsidian-workbench：多 Vault 授权/激活/写开关/字符预算/排除规则，持久化于 settings.yaml
 - 左侧导航抽屉（shell.overlay）：文件树、全文搜索（CJK 逐字 FTS5）、标签、最近打开、Vault 切换
 - 右侧阅读器抽屉：安全 Markdown 渲染（元素树，无 HTML 注入）、标题目录、wikilink 内部跳转、图片附件白名单显示、前进/后退、宽度拖拽、复制定位、在 Obsidian 打开
-- 对话联动：加入上下文 chips（字符预算/截断标记/移除/清空）、询问当前笔记/当前标题/选中文本（写入输入框草稿，不自动发送）、下一条消息自动注入（agent/inbox/inserted）
+- 对话联动：加入上下文 chips（字符预算/截断标记/移除/清空）、询问当前笔记/当前标题/选中文本（写入输入框草稿，不自动发送）、下一条消息自动注入
 - 引用与来源卡片：vault 引用格式 + turnTail 来源卡片点击定位
 - 模型工具 14 个：obsidian_list_vaults / list_files / read_note / search / get_outline / get_backlinks / get_tags / get_note_metadata / get_context / open_note / index_status / create_note / append_note / update_note
 - 受控写入：默认关闭；审批（fail-closed）、diff 预览、原子写、备份、冲突检测、操作日志
 - 路径安全：../ 栈式拒绝、绝对路径/盘符/NUL 拒绝、读写双路径符号链接逃逸防护、NFC/NFD 规范化、二进制/超大拒绝、排除规则
 - 索引：node:sqlite FTS5 + 线性兜底、增量同步、删除/修改、最近打开、索引状态、重建
-- 测试：34 项 node:test 单元与安全测试；typecheck 0 错误
-- 文档：IMPLEMENTATION_PLAN / README.zh-CN / ARCHITECTURE / SECURITY / TEST_REPORT
-
-### 修复（本版本开发期）
-
-- markdown 标签正则捕获组索引错误（导致含行内标签的笔记索引失败）
-- FTS 命中片段定位按 CJK 首字锚定
-- macOS /var→/private/var 系统符号链接导致的误报 symlink_escape（root 一并 realpath）
-- SQLite 反链行映射（src→path）与删除后悬挂引用过滤
-- 写入门次序：默认只读时不读文件（不暴露存在性），审批后再做冲突检测
-- 全部写入路径拒绝符号链接目录（含指向内部），防 TOCTOU
-
-## 计划（后续阶段）
-
-- 0.2：检索精修（token 预算可视化、相关度排序）、引用跳转增强
-- 0.3：frontmatter/tags/wikilinks/backlinks 语义面板、最近笔记、监听强化
-- 0.4：写入全量（审批 UI 预览、备份策略、删除确认、diff 展示）
-- 0.5+：Legal Matter Workspace / Authority Table / Evidence Matrix / Academic Research Workspace / OCR-PDF Anchor
+- 文档：README.zh-CN / ARCHITECTURE / SECURITY / TEST_REPORT

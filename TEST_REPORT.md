@@ -1,80 +1,99 @@
-# TEST_REPORT — dsh-obsidian-workbench v0.1.0
+# TEST_REPORT — dsh-obsidian-workbench v1.0.0-rc.0
 
-日期：2026-08-16（审计与首版实施同日）
-环境：macOS（arm64）/ Node v24.14.0 / DSH 0.1.0-rc.6 全局安装 / web profile
+日期：2026-08-17（Gate 0-7 连续推进）
+环境：macOS（arm64）/ Node v24.14.0 / pnpm 11.22.0 / DSH CLI 0.1.0-rc.6 全局安装
+隔离 profile：obsidian-dev（3180，link 安装）；obsidian-verify（3190，tgz 打包产物安装）
 
 ## 1. 类型检查
 
-命令：./node_modules/.bin/tsc -p tsconfig.json --noEmit
+命令：npm run typecheck（tsc -p tsconfig.json --noEmit）
 exit code：0
-结果：0 errors（含 host 与 client 全部源文件；修掉了 171 个首轮编译错误后清零）
+结果：0 errors（host + client 全部源文件）
 
-## 2. 单元测试
+## 2. lint
 
-命令：node --test 'test/*.test.mjs'
+命令：npm run lint（node scripts/lint.mjs，对 lib/ 全部产物 node --check）
 exit code：0
-结果：34 pass / 0 fail / 0 skipped
+结果：24 files checked, 0 failed（基线未配置 eslint，语法层 lint 作为发布门禁）
+
+## 3. 单元 / 集成测试（源码产物）
+
+命令：node --test --test-timeout=30000 test/*.test.mjs
+exit code：0
+结果：54 pass / 0 fail / 0 skipped（连续两次运行均为 54/54）
 
 覆盖：
-
-- paths（10）：../ 逃逸、绝对路径、盘符、NUL、栈式解析、不存在 vs 读取失败、符号链接逃逸（读+写）、内部符号链接读允许写拒绝、NFC/NFD、超大、二进制、排除规则
-- markdown（4）：frontmatter+tags、heading 层级与 anchor、wikilink/mdlink、围栏内标签忽略、headingSection/sliceLines 截断
+- paths（11）：../ 逃逸、绝对路径、盘符、NUL、栈式解析、符号链接逃逸（读+写）、内部符号链接读允许写拒绝、
+  NFC/NFD、超大文件、二进制、排除规则、读取窗口内删除
+- markdown（5）：frontmatter+tags、heading 层级与 anchor、wikilink/mdlink、围栏内标签忽略、headingSection/sliceLines
 - citations（2）：生成/解析回环、正文提取去重
-- mdrender（4）：恶意 HTML/脚本仅文本节点、wikilink/表格/围栏/引用、行内格式、frontmatter 显隐
-- indexer（3）：CJK 逐字 FTS、latin 词、大纲、反链（含删除后不暴露悬挂引用）、标签、最近、增量修改、结果限量
-- write/service（11）：默认只读拒绝、审批拒绝 fail-closed、原子写、覆盖拒绝、审批期冲突检测、唯一匹配、备份、未授权 Vault、../与符号链接越界、addVault 必须确认
+- mdrender（4）：恶意 HTML 仅文本、wikilink/表格/围栏/引用、行内格式、frontmatter 显隐
+- indexer（6）：CJK 逐字 FTS、latin 词、大纲/反链/标签/最近、路径/标题/frontmatter-tag 检索、重命名、结果限量
+- service-index（2）：rebuild 新增/修改/删除/重命名、fs.watch 自动增量索引（macOS 双写+12s 宽限防抖）
+- context-bus（11）：take 清空、TTL、8 条上限、多 Vault 同名区分、remove/clear、buildMessage 注入格式、
+  截断声明、renderContextForSession、consumeAtStep、snapshot form
+- context-entries（2）：预算拆分+截断+选中文本、多 Vault 同名 readNote/context
+- write（11）：默认只读拒绝、审批 fail-closed、原子写+覆盖拒绝、审批期冲突、唯一匹配、备份内容、
+  setWriteMode 按 Vault 授权、oplog 记录拒绝、buildDiffPreview、路径越界、未授权 Vault
 
-## 3. 构建
+## 4. 构建与打包
 
-命令：bash scripts/build.sh（host tsc + client tsdown）
+命令：npm run build（bash scripts/build.sh：tsc + tsdown）
 exit code：0
-产物：lib/index.js（host，ESM）+ lib/vault/* + lib/shared/* + lib/client.js（65.98 kB，ModuleLoader 包装）
+命令：npm pack
+exit code：0
+产物：dsh-external-dsh-obsidian-workbench-1.0.0-rc.0.tgz（144.1 kB，91 文件）
+完整性：sha512 见 pack 输出；含 lib/index.js、lib/client.js、lib/types/*、cordis.patch.yml、README*
+npm pack --dry-run 检查（身份契约脚本内）：Host/Client Bundle、patch、package.json 齐备，无 node_modules
 
-## 4. 插件加载测试（生产 web 进程，免重启热装配）
+## 5. 插件身份契约
 
-命令：dev_install_package { dir: <plugin>, profile: web }
-结果：OK（dependencies += 、bundles += 、junction 建立、loader.create 热装配、client ✓）
-验证：dev_plugin_status 显示 [active] (@dsh-external/dsh-obsidian-workbench)
+命令：npm run verify:identity -- --profile ~/.dsh/profiles/obsidian-dev --live http://127.0.0.1:3180/
+exit code：0（全部 PASS）
+同命令对 obsidian-verify（3190）与生产 web（3080，只读）全部 PASS。
+覆盖：package.json.name、cordis.patch.yml insert id/name、lib 产物存在、main/exports/files 指向真实产物、
+Host 导出 name、Client banner 注册 ID、tsdown PLUGIN_ID、profile bundles/dependencies、live boot entries、
+live banner、npm pack --dry-run 清单。
 
-## 5. Harness 启动/服务冒烟（HTTP，全部实测）
+## 6. 隔离 Profile 冷启动（打包产物 obsidian-verify @ 3190）
 
-命令：curl http://127.0.0.1:3080/obsidian-workbench/*
+- 冷启动 ×3：exit 0；每次 http 200；boot entries 39（含 dsh-obsidian-workbench 与全部基础 UI 插件）
+- 日志：loaded without registering = 0；Failed to load plugins = 0
+- 完整停止→重启：exit 0；浏览器刷新后工作台正常、控制台 0 错误
 
-| 端点 | 结果 |
-|---|---|
-| /health | 200，pid 与版本 |
-| /state | 200，空 Vault 列表、writeMode off |
-| /discover | 200，发现真实候选（iCloud Sirius） |
-| /vaults POST add（confirm=true） | 200，fixture Vault 授权，allowWrite=false |
-| /vaults POST add（confirm=false） | 400 unconfirmed（未确认拒绝） |
-| /index POST rebuild | 200，3 文件/5 标题/3 链接/2 标签，backend sqlite |
-| /tree | 200，目录与文件正确 |
-| /note（全文） | 200，text/citation/outline/truncated |
-| /note（heading 切片） | 200，行号范围正确（L7-L10） |
-| /search?q=合同效力 | 200，命中 CJK 检索 |
-| /backlinks | 200，wikilink 来源 |
-| /tags | 200 |
-| /note?path=../../settings.yaml | 400（越界拒绝） |
-| /note?path=/etc/passwd | 400 outside_vault |
-| /context POST add / GET / clear | 200，条目含 citation 与字符数、预算 |
-| 客户端模块 | GET /plugins/@dsh-external/dsh-obsidian-workbench/client.js → 200（65,977 B），启动清单含本插件条目 |
+## 7. 打包产物安装 / 卸载
 
-## 6. 持久化验证
+- 安装：dsh plugin --profile obsidian-verify add <tgz> → exit 0；bundles/dependencies 由 reconcile 写入；
+  boot 含插件、client.js banner 正确
+- 卸载：dsh plugin --profile obsidian-verify remove @dsh-external/dsh-obsidian-workbench → exit 0；
+  重启后 boot entries 38（无插件），0 引导错误
+- 打包产物上直接跑测试：将 test/*.mjs 拷入 profile node_modules 安装副本并 node --test → 54/54 pass
 
-- settings.yaml 已写入 obsidian-workbench 命名空间（Vault 授权、写开关、预算）——配置重启保留
-- web profile package.json 已写入 dependencies+bundles（dev_install_package）——重启后由 bundles 装配
-- 重启验证：通过 dsh-web-restart 插件 POST /web-restart 实际重启进程后，dev_plugin_status 再次确认 [active]（见 CHANGELOG 记录的重启验证回合）
+## 8. 浏览器冒烟（agent-browser / CDP）
 
-## 7. 浏览器/UI 冒烟
+- 页面主体正常；工作台抽屉、文件树、阅读器（TOC/反链/前进后退/在 Obsidian 打开按钮）可用
+- 对话输入与阅读并行可用；加入上下文 chips（字符预算/截断/移除/清空）可用
+- “询问当前笔记/标题/选中文本”填入草稿；“比较两篇”注入两篇 + 比较提问
+- 搜索（路径/正文命中）、标签、最近、反链链式跳转全部可用；控制台 0 错误
+- 修复回归：搜索命中切片视图（原生 hr → div，避免 slot 桥 React #137 崩溃）已复验
 
-- 客户端 bundle 已由启动清单发布（rev 指纹），inject 声明为 client-runtime + client-ui-slots
-- 未执行真实浏览器自动化（无浏览器驱动）；UI 组件为纯 React 函数组件 + 元素树渲染（无 innerHTML），XSS 面已在单元测试层验证
-- 剩余风险：抽屉布局在真实浏览器中的视觉细节与拖拽体验需人工确认
+## 9. 发布/回滚脚本演练（obsidian-verify 克隆 profile）
 
-## 8. 未覆盖/残余风险
+- 成功路径：bash scripts/release-production.sh（RESTART_MODE=profile）→ exit 0，[release] SUCCESS
+- 失败路径：坏 tgz → 安装失败 → 自动回滚 → 服务恢复（exit 1 + 回滚完成）
+- 回滚脚本：bash scripts/rollback-production.sh → SHA256 校验 OK → 还原 → 重启 → 服务恢复（exit 0）
+- 生产 3080 在整个开发与演练期间持续 200，未被重启或修改（发布切换留给外部操作员）
 
-- 真实浏览器人工视觉验收（抽屉/阅读器样式）
-- 大 Vault（>10k 文件）索引性能基准
-- fs.watch 在 macOS 的递归事件稳定性长测
-- 审批 UI 与 Harness approval 交互的端到端人工验证（写入工具需真实会话触发）
-- 重名笔记反链歧义（已知限制）
+## 10. 生产 live 探针（只读）
+
+- obsidian_list_vaults：fixture（allowWrite=false，writeMode off）
+- obsidian_create_note：write_disabled（默认只读门在真实生产实例生效）
+- obsidian_read_note：ok，citation = [vault:fixture/合同法笔记.md#合同法笔记:L1-L4]
+
+## 已知限制（如实记录，不阻塞 v1.0.0-rc.0）
+
+- live 模型可见性验证：受共享 session 存储污染（生产进程加载旧版插件代码处理回合），开发期无法用模型回合验证
+  注入；发布重启生产后按 RELEASE_CHECKLIST 复核。
+- 审批 UI 交互（approve/reject 按钮）未在浏览器全流程演练：翻转写开关会改共享 settings 影响生产可见状态，
+  已用单元/集成测试覆盖审批语义（fail-closed、allowed-once、冲突取消）。
+- lint 为语法层（node --check），未引入 eslint（基线无配置，避免新依赖）。

@@ -32,6 +32,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test --test-timeout=30000 test/*.test.mjs",
     "verify:identity": "node scripts/verify-plugin-identity.mjs",
+    "lint": "node scripts/lint.mjs",
     "build:client": "tsdown"
   },
   "exports": {

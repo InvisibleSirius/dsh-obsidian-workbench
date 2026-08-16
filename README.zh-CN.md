@@ -1,4 +1,7 @@
-# dsh-obsidian-workbench
+# dsh-obsidian-workbench v1.0.0-rc.0
+
+> 发布门禁：typecheck 0 errors；lint 0 failed；测试 54/54；打包产物安装/卸载/冷启动×3/浏览器冒烟全通过；
+> 发布脚本（成功/失败回滚）与回滚脚本已在 obsidian-verify 克隆 profile 演练通过。详见 TEST_REPORT.md 与 RELEASE_CHECKLIST.md。
 
 DeepSeek Harness 的 **Obsidian 研究工作台**：以对话为中心，同时阅读本机 Obsidian 笔记、检索知识库、引用原文并安全回写内容。
 
