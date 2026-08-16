@@ -6,12 +6,12 @@
 ```yaml
 baseline_commit: b642e49 (chore: checkpoint Kimi-recovered web baseline)
 current_branch: main
-current_phase: Gate 4 检索与 Obsidian 语义
-last_completed_gate: Gate 3（只读最小纵向切片浏览器冒烟通过）
-last_successful_command: node --test --test-timeout=30000 test/*.test.mjs → 42/42 pass exit 0
+current_phase: Gate 5 上下文与引用
+last_completed_gate: Gate 4（检索与 Obsidian 语义全组验证+浏览器冒烟）
+last_successful_command: node --test --test-timeout=30000 test/*.test.mjs → 46/46 pass exit 0
 last_exit_code: 0
 current_blocker: 无
-next_action: Gate 4：验证/补齐 全文索引、增量、文件监听、headings/tags/frontmatter/wikilink/backlinks/recent/搜索定位（分组测试+commit）
+next_action: Gate 5：Context chips/当前笔记/heading/选中文本/两篇比较/预算/截断/来源列表/引用跳转；多 Vault 同名歧义测试；commit
 production_profile_untouched: true
 ```
 
@@ -26,8 +26,8 @@ production_profile_untouched: true
 ## 隔离开发 Profile（obsidian-dev）
 
 - 目录：`~/.dsh/profiles/obsidian-dev`；端口 3180；日志 `~/.dsh/obsidian-dev.log`；pid `~/.dsh/obsidian-dev.pid`
-- 生命周期：`scripts/dev-profile.sh {start|stop|status|log}`（不碰生产 profile）
-- 当前运行中（pid 54760）。改完 lib/ 需 `scripts/dev-profile.sh stop && start` 让 boot rev 更新。
+- 生命周期：`node scripts/dev-profile.mjs {start|stop|status|log}`（detached 启动，进程组独立，不受工具 shell 重置影响；scripts/dev-profile.sh 委托此实现）
+- 改完 lib/ 需重启 dev 让 boot rev 更新；重启后跑 `verify:identity --live 3180`。
 
 ## 生产服务状态（持续保持）
 
@@ -47,18 +47,20 @@ production_profile_untouched: true
 - 构建：`bash scripts/build.sh`；`npm run typecheck`；`node --test --test-timeout=30000 test/*.test.mjs`；`npm run verify:identity`
 - fixture Vault：`fixtures/vault/`；已授权于全局 settings.yaml（Kimi 基线：id d64a1a7886349e39，只读）
 - 浏览器冒烟：agent-browser（CDP）；截图/产物入 .playwright-cli/（gitignored）
-- bash 工具输出不稳定时：命令输出重定向到 /tmp 文件后用 read 工具读取。
+- bash 工具不稳时：命令输出重定向到 /tmp 文件后用 read 工具读取；避免在命令中直接使用 CJK 字符（用 pattern 文件替代）。
 
 ## Gate 记录
 
 - Gate 0 ✔：3080 健康；备份+sha256；checkpoint b642e49；typecheck/test/build 全绿。
   - 修复 1：VaultService dispose/ensureIndex 生命周期竞态 → d2214dc。
-- Gate 1 ✔：身份契约脚本全 PASS（本地产物+生产 profile+在线 boot+banner+npm pack dry-run）→ 47974e6、7ed7111。
-- Gate 2 ✔：obsidian-dev 隔离 profile + 两次冷启动验证 + stop/start 闭环 → 230fdff。
-- Gate 3 ✔：浏览器冒烟（dev 3180）：
-  - fixture Vault 文件树、点击读取、阅读器（大纲/前进后退/调宽/在 Obsidian 打开按钮）、对话输入与阅读并行、
-    加入上下文 chips（37/24000 字符）、服务端 context 条目含 `[vault:fixture/合同法笔记.md:L1-L4]`、
-    “询问当前笔记”自动填入输入框；控制台 0 错误。
-  - 修复 2：WorkbenchOverlay 挂载时调用 refreshState（此前抽屉永远“尚未配置 Vault”）。
-  - 新增 test/context-bus.test.mjs（8 项：take 清空/TTL/上限/多 Vault 同名/注入格式）。
-  - 全套测试 42/42 pass。
+- Gate 1 ✔：身份契约脚本全 PASS → 47974e6、7ed7111。
+- Gate 2 ✔：obsidian-dev 隔离 profile + 冷启动验证 + stop/start 闭环 → 230fdff。
+- Gate 3 ✔：浏览器冒烟全绿；WorkbenchOverlay refreshState 修复；context-bus 8 项测试 → 5a10508。
+- Gate 4 ✔：
+  - FTS 覆盖 路径/标题/tags/frontmatter（正文不变）；rename/删除/增量 单测 → 6/6 pass
+  - VaultService.rebuild 新增/修改/删除/重命名 + fs.watch 自动索引 集成测试 → 2/2 pass
+  - Reader 反链区块（点击跳转引用源行）；搜索命中打开切片视图
+  - 修复 3：slot 桥接遇原生 <hr> 触发 React #137 无限渲染（搜索命中切出 '---' 行时崩溃）→ 映射为 div
+  - 修复 4：反链点击误传 heading 导致 "未找到标题" → 改为按引用源行号打开
+  - 浏览器验证：搜索（路径/正文命中）、标签、最近、反链链式跳转、watcher 增量（4s 内入索引）与内容回退后 0 命中
+  - 修复 5：dev profile 启动改为 detached spawn（scripts/dev-profile.mjs），免遭 shell 进程组清理

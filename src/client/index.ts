@@ -99,6 +99,13 @@ export const CSS = [
   '.obw-actions { display: flex; gap: 6px; flex-wrap: wrap; padding: 6px 10px; border-top: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.1)); }',
   '.obw-pathbar { font-family: ui-monospace, Menlo, monospace; font-size: 11px; color: var(--dsw-alias-label-tertiary, #8b8f98); padding: 4px 10px; border-bottom: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.08)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }',
   '.obw-warn { color: var(--dsw-alias-state-warn-primary, #d29922); font-size: 11px; padding: 2px 10px; }',
+  '.obw-backlinks { margin-top: 14px; border-top: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.1)); padding-top: 6px; }',
+  '.obw-backlinks-title { font-size: 11px; font-weight: 600; color: var(--dsw-alias-label-secondary, #b8bbc2); padding: 2px 4px 6px; }',
+  '.obw-backlink-row { display: flex; flex-direction: column; gap: 2px; padding: 4px 8px; border-radius: 7px; cursor: pointer; }',
+  '.obw-backlink-row:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.16)); }',
+  '.obw-backlink-path { font-size: 11px; color: var(--dsw-alias-brand-primary, #79a9ff); }',
+  '.obw-backlink-display { font-size: 11px; color: var(--dsw-alias-label-tertiary, #8b8f98); }',
+  '.obw-hr { border-top: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.12)); margin: 10px 0; }',
 ].join('\n')
 
 export function apply(ctx: ClientContext): void {

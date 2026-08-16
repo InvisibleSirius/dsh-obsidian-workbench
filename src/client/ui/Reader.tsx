@@ -4,7 +4,7 @@
  */
 import React, { useEffect, useRef, useState } from 'react'
 import { useSyncExternalStore } from 'react'
-import { apiGet, noteUrl, fetchAttachment } from '../api.js'
+import { apiGet, noteUrl, fetchAttachment, enc } from '../api.js'
 import { getSnapshot, subscribe, toggleRight, readerBack, readerForward, setSelectionText, setPendingAsk, setPendingContextAdd, openNoteInReader } from '../store.js'
 import { renderMarkdownLines } from '../../shared/mdrender.js'
 import type { MdNode } from '../../shared/mdrender.js'
@@ -29,6 +29,11 @@ function treeToReact(nodes: MdNode[], opts: { onWikilink(target: string): void; 
   const map = (list: MdNode[]): React.ReactNode[] => list.map((node, i) => {
     if (node.t === 'text') return node.v
     const attrs: Record<string, unknown> = { ...node.attrs }
+    // 槽位桥接对原生 <hr> 不兼容（React #137 无限渲染：搜索命中只切出 '---' 行时触发）。
+    // 一律映射为 div，保持观感与语义不变。
+    if (node.tag === 'hr') {
+      return React.createElement('div', { key: i, className: 'obw-hr' })
+    }
     if (node.tag === 'a' && attrs['data-wikilink']) {
       const target = String(attrs['data-wikilink'])
       attrs.onClick = (e: { preventDefault(): void }) => {
@@ -76,6 +81,7 @@ export function Reader(): React.ReactElement {
   const [err, setErr] = useState('')
   const [loading, setLoading] = useState(false)
   const [images, setImages] = useState<Record<string, string>>({})
+  const [backlinks, setBacklinks] = useState<{ path: string; display: string; heading?: string; line: number; kind: string; citation: string }[]>([])
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const headingRefs = useRef(new Map<number, HTMLElement>())
   const [toast, setToast] = useState('')
@@ -89,6 +95,10 @@ export function Reader(): React.ReactElement {
     if (!openNote) return
     setLoading(true)
     setErr('')
+    setBacklinks([])
+    void apiGet('/obsidian-workbench/backlinks' + enc({ vault: openNote.vaultId, path: openNote.relPath })).then((d) => {
+      if (d && d.ok) setBacklinks(Array.isArray(d.links) ? d.links : [])
+    }).catch(() => {})
     apiGet(noteUrl(openNote.vaultId, openNote.relPath, {
       heading: openNote.heading ?? '',
       startLine: openNote.startLine ? String(openNote.startLine) : '',
@@ -285,6 +295,23 @@ export function Reader(): React.ReactElement {
             alt: src,
             style: { maxWidth: '100%', borderRadius: 8, marginBottom: 8, display: 'block' },
           })),
+        ),
+        backlinks.length > 0 && React.createElement('div', { className: 'obw-backlinks' },
+          React.createElement('div', { className: 'obw-backlinks-title' }, '反链（' + backlinks.length + '）'),
+          backlinks.map((l, i) => React.createElement('div', {
+            key: l.path + ':' + l.line + ':' + i,
+            className: 'obw-backlink-row',
+            title: l.citation,
+            onClick: () => data && openNoteInReader({
+              vaultId: data.vaultId,
+              vaultName: data.vaultName,
+              relPath: l.path,
+              startLine: l.line,
+            }),
+          },
+            React.createElement('span', { className: 'obw-backlink-path' }, l.path + (l.heading ? ' # ' + l.heading : '') + ' · L' + l.line),
+            React.createElement('span', { className: 'obw-backlink-display' }, l.display || l.kind),
+          )),
         ),
       ),
     ),
