@@ -30,7 +30,8 @@
     "build": "bash scripts/build.sh",
     "build:host": "bash scripts/build.sh --host-only",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --test 'test/*.test.mjs'",
+    "test": "node --test --test-timeout=30000 test/*.test.mjs",
+    "verify:identity": "node scripts/verify-plugin-identity.mjs",
     "build:client": "tsdown"
   },
   "exports": {
