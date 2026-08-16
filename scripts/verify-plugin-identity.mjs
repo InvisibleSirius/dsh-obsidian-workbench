@@ -144,7 +144,9 @@ try {
   const profilePkg = JSON.parse(readFileSync(join(PROFILE_DIR, 'package.json'), 'utf8'))
   const bundles = profilePkg?.dsh?.profile?.bundles ?? []
   const deps = profilePkg?.dependencies ?? {}
-  check('profile bundles 含 PLUGIN_ID', bundles.includes(PLUGIN_ID), 'bundles=' + JSON.stringify(bundles))
+  // 加载器 ID 恒为 PLUGIN_ID（来自 patch name）；npm 名可为 PACKAGE_NAME 或 PLUGIN_ID 别名。
+  check('profile bundles 含 PLUGIN_ID 或 PACKAGE_NAME',
+    bundles.includes(PLUGIN_ID) || bundles.includes(PACKAGE_NAME), 'bundles=' + JSON.stringify(bundles))
   const depRef = deps[PLUGIN_ID] ?? deps[PACKAGE_NAME] ?? null
   check('profile dependencies 含 PLUGIN_ID 或 PACKAGE_NAME', !!depRef, 'deps=' + Object.keys(deps).join(','))
   if (depRef) {
@@ -179,6 +181,13 @@ if (liveUrl) {
       check('boot entries 含 PLUGIN_ID', true)
       check('boot url 指向 /plugins/<PLUGIN_ID>/client.js',
         String(entry.url || '').includes('/plugins/' + PLUGIN_ID + '/client.js'), 'url=' + entry.url)
+      try {
+        const clientText = await (await fetch(new URL(entry.url, liveUrl))).text()
+        const bannerOk = new RegExp('__ModuleLoader__\\.load\\(\\s*\\{\\s*id:\\s*[\'\"]' + PLUGIN_ID + '[\'\"]').test(clientText)
+        check('在线 client bundle banner 注册 PLUGIN_ID', bannerOk)
+      } catch (error) {
+        check('在线 client bundle 可读取', false, String(error))
+      }
     }
   } catch (error) {
     if (strictNetwork) {
