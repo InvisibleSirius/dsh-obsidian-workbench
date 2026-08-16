@@ -48,7 +48,8 @@ export interface VaultServiceDeps {
 
 interface ActiveVault {
   entry: VaultEntry
-  index: IIndex
+  index: IIndex | null
+  pendingIndex: Promise<IIndex> | null
   watcher: ReturnType<typeof import('node:fs').watch> | null
   sweepTimer: ReturnType<typeof setInterval> | null
   syncing: boolean
@@ -59,6 +60,7 @@ export class VaultService {
   private readonly deps: VaultServiceDeps
   private vaults = new Map<string, ActiveVault>()
   private readonly excludedDirs: string[]
+  private closed = false
 
   constructor(deps: VaultServiceDeps) {
     this.deps = deps
@@ -181,7 +183,25 @@ export class VaultService {
       }
     }
     if (active.sweepTimer) clearInterval(active.sweepTimer)
-    active.index.close()
+    // 尚未完成初始化的索引：等它建完再关（关闭操作幂等、容错）。
+    if (active.pendingIndex) {
+      const pending = active.pendingIndex
+      active.pendingIndex = null
+      void pending.then((ix) => {
+        try {
+          ix.close()
+        } catch {
+          /* ignore */
+        }
+      }).catch(() => {})
+    }
+    if (active.index) {
+      try {
+        active.index.close()
+      } catch {
+        /* ignore */
+      }
+    }
     this.vaults.delete(id)
   }
 
@@ -201,9 +221,29 @@ export class VaultService {
   private async ensureIndex(entry: VaultEntry): Promise<ActiveVault> {
     const existing = this.vaults.get(entry.id)
     if (existing && existing.index) return existing
-    const index = await createIndex(this.dbPathFor(entry))
-    const active: ActiveVault = { entry, index, watcher: null, sweepTimer: null, syncing: false, rebuildPromise: null }
+    // 先注册记录再异步建库：dispose 可以立刻接管，杜绝
+    // “建库/定时器在 dispose 之后才完成”造成的事件循环泄漏。
+    const active: ActiveVault =
+      existing ??
+      { entry, index: null, pendingIndex: null, watcher: null, sweepTimer: null, syncing: false, rebuildPromise: null }
     this.vaults.set(entry.id, active)
+    if (!active.pendingIndex) {
+      active.pendingIndex = createIndex(this.dbPathFor(entry)).catch((error) => {
+        active.pendingIndex = null
+        throw error
+      })
+    }
+    const index = await active.pendingIndex
+    active.pendingIndex = null
+    if (this.closed || !this.vaults.has(entry.id)) {
+      try {
+        index.close()
+      } catch {
+        /* ignore */
+      }
+      return active
+    }
+    active.index = index
     const cfg = this.config()
     if (cfg.watchEnabled) {
       try {
@@ -217,7 +257,7 @@ export class VaultService {
     active.sweepTimer = setInterval(() => {
       void this.syncActive(entry.id)
     }, 60 * 1000)
-    void this.rebuild(entry.id)
+    void this.rebuild(entry.id).catch(() => {})
     return active
   }
 
@@ -226,8 +266,10 @@ export class VaultService {
     const vault = this.vaultById(vaultId)
     if (!vault) return { ok: false, code: 'not_found', message: 'Vault 不存在' }
     const active = this.vaults.get(vaultId) ?? (await this.ensureIndex(vault))
+    const index = active.index
+    if (!index) return { ok: false, code: 'shutting_down', message: '服务已关闭，索引不可用' }
     if (active.syncing) {
-      const stats = await (active.rebuildPromise ?? Promise.resolve(active.index.stats()))
+      const stats = await (active.rebuildPromise ?? Promise.resolve(index.stats()))
       return { ok: true, ...stats }
     }
     active.syncing = true
@@ -237,24 +279,26 @@ export class VaultService {
       const started = Date.now()
       let changed = 0
       for (const rel of walkMarkdownFiles(vault.root, (rel) => this.excluded(rel))) {
+        if (this.closed) throw new Error('service closed during rebuild')
         seen.add(rel)
         const abs = join(vault.root, rel)
         try {
           const stat = statSync(abs)
-          const before = active.index.fileMeta(rel)
+          const before = index.fileMeta(rel)
           if (before && before.mtime === Math.floor(stat.mtimeMs) && before.size === stat.size) continue
-          await active.index.syncOne(rel, abs, cfg.maxFileBytes)
+          await index.syncOne(rel, abs, cfg.maxFileBytes)
           changed += 1
         } catch {
           /* 读取失败的跳过，状态不伪造 */
         }
       }
       // 删除检测：索引中已不存在于磁盘的文件
-      for (const file of active.index.allFiles()) {
-        if (!seen.has(file.path)) active.index.remove(file.path)
+      if (this.closed) throw new Error('service closed during rebuild')
+      for (const file of index.allFiles()) {
+        if (!seen.has(file.path)) index.remove(file.path)
       }
       this.log('rebuild done: files=' + seen.size + ' changed=' + changed + ' ms=' + (Date.now() - started))
-      return active.index.stats()
+      return index.stats()
     })().finally(() => {
       active.syncing = false
       active.rebuildPromise = null
@@ -275,12 +319,14 @@ export class VaultService {
     const vault = this.vaultById(vaultId)
     if (!vault) return null
     const active = this.vaults.get(vaultId)
-    if (!active) return null
+    if (!active?.index) return null
     return active.index.stats()
   }
 
-  private activeIndex(vault: VaultEntry): Promise<IIndex> {
-    return this.ensureIndex(vault).then((active) => active.index)
+  private async activeIndex(vault: VaultEntry): Promise<IIndex> {
+    const active = await this.ensureIndex(vault)
+    if (!active.index) throw new Error('obsidian-workbench: 索引不可用（服务已关闭）')
+    return active.index
   }
 
   // ── 只读访问 ──
@@ -661,7 +707,11 @@ export class VaultService {
       oplogPath: join(dshHome(), 'storages', 'obsidian-workbench', 'ops.jsonl'),
       exec: exec as never,
       onChanged: (relPath: string) => {
-        void this.ensureIndex(vault).then((active) => active.index.syncOne(relPath, join(vault.root, relPath), cfg.maxFileBytes))
+        void this.ensureIndex(vault)
+          .then((active) => {
+            if (active.index) void active.index.syncOne(relPath, join(vault.root, relPath), cfg.maxFileBytes)
+          })
+          .catch(() => {})
       },
     }
     if (op === 'create') return createNote(writeCtx, args.path, args.content ?? '')
@@ -679,6 +729,7 @@ export class VaultService {
   }
 
   dispose(): void {
+    this.closed = true
     for (const id of [...this.vaults.keys()]) {
       void this.closeVault(id)
     }
