@@ -898,6 +898,159 @@ export class VaultService {
     }
   }
 
+  // ── Phase 3：Notion-AI 修改建议（只建建议，接受才写盘） ──
+
+  private proposals = new Map<string, {
+    proposalId: string
+    sessionId: string
+    vaultId: string
+    path: string
+    selectionStart?: number
+    selectionEnd?: number
+    oldText: string
+    newText: string
+    reason: string
+    expectedHash: string
+    createdAt: number
+    status: 'pending' | 'accepted' | 'rejected'
+  }>()
+
+  private undoBySession = new Map<string, { vaultId: string; path: string; oldContent: string; oldHash: string; newHash: string; appliedAt: number }>()
+
+  /** 创建修改建议（不写磁盘）。 */
+  createProposal(input: {
+    sessionId: string
+    vaultId: string
+    path: string
+    selectionStart?: number
+    selectionEnd?: number
+    oldText: string
+    newText: string
+    reason: string
+    expectedHash: string
+  }): ToolResult<{ proposal: { proposalId: string; sessionId: string; vaultId: string; path: string; selectionStart?: number; selectionEnd?: number; oldText: string; newText: string; reason: string; expectedHash: string; createdAt: number; status: string } }> {
+    const vault = this.vaultById(input.vaultId)
+    if (!vault) return { ok: false, code: 'not_found', message: 'Vault 不存在' }
+    if (typeof input.oldText !== 'string' || input.oldText.length === 0) return { ok: false, code: 'invalid_path', message: 'old_text 不能为空。' }
+    if (typeof input.newText !== 'string') return { ok: false, code: 'invalid_path', message: 'new_text 必须是字符串。' }
+    try {
+      const { rel } = resolveReadPath(vault.root, input.path)
+      const proposalId = 'prop-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8)
+      const proposal = {
+        proposalId,
+        sessionId: input.sessionId,
+        vaultId: vault.id,
+        path: rel,
+        selectionStart: input.selectionStart,
+        selectionEnd: input.selectionEnd,
+        oldText: input.oldText,
+        newText: input.newText,
+        reason: input.reason || '修改建议',
+        expectedHash: input.expectedHash || '',
+        createdAt: Date.now(),
+        status: 'pending' as const,
+      }
+      this.proposals.set(proposalId, proposal)
+      this.log('proposal created: ' + rel + ' (' + proposalId + ')')
+      return { ok: true, proposal }
+    } catch (error) {
+      return errOf(error)
+    }
+  }
+
+  listProposals(sessionId: string, path?: string): { proposalId: string; sessionId: string; vaultId: string; path: string; selectionStart?: number; selectionEnd?: number; oldText: string; newText: string; reason: string; expectedHash: string; createdAt: number; status: string }[] {
+    const out: ReturnType<VaultService['listProposals']> = []
+    for (const p of this.proposals.values()) {
+      if (p.sessionId !== sessionId) continue
+      if (path && p.path !== path) continue
+      if (p.status !== 'pending') continue
+      out.push(p)
+    }
+    return out.sort((a, b) => b.createdAt - a.createdAt)
+  }
+
+  /** 接受建议：再次校验 expectedHash（AI 生成期间文件被改 → 冲突拒绝），唯一匹配后经 saveNote 原子写盘。 */
+  async acceptProposal(proposalId: string): Promise<ToolResult<{ applied: boolean; contentHash?: string; backupPath?: string }>> {
+    const proposal = this.proposals.get(proposalId)
+    if (!proposal || proposal.status !== 'pending') return { ok: false, code: 'not_found', message: '建议不存在或已处理。' }
+    const vault = this.vaultById(proposal.vaultId)
+    if (!vault) return { ok: false, code: 'not_found', message: 'Vault 不存在' }
+    try {
+      const { abs, rel } = resolveReadPath(vault.root, proposal.path)
+      const current = readFileSync(abs, 'utf8')
+      const currentHash = sha256(current)
+      if (proposal.expectedHash && currentHash !== proposal.expectedHash) {
+        return {
+          ok: false,
+          code: 'conflict',
+          message: '文件在 AI 生成建议期间被外部修改：已拒绝应用，未覆盖任何内容。',
+          relPath: rel,
+          currentHash,
+          currentContent: current.slice(0, 200000),
+        } as never
+      }
+      const first = current.indexOf(proposal.oldText)
+      if (first < 0) return { ok: false, code: 'no_match', message: '原文片段在当前文件中不存在（可能已被修改）。' }
+      const second = current.indexOf(proposal.oldText, first + 1)
+      if (second >= 0) return { ok: false, code: 'ambiguous_match', message: '原文片段出现多次，无法唯一定位。' }
+      const next = current.slice(0, first) + proposal.newText + current.slice(first + proposal.oldText.length)
+      const saved = await this.saveNote({ vaultId: vault.id, path: proposal.path, content: next, expectedHash: currentHash })
+      if (!saved.ok) return saved
+      proposal.status = 'accepted'
+      this.undoBySession.set(proposal.sessionId, {
+        vaultId: vault.id,
+        path: proposal.path,
+        oldContent: current,
+        oldHash: currentHash,
+        newHash: saved.contentHash,
+        appliedAt: Date.now(),
+      })
+      this.noteAiEdit(vault.id, proposal.path)
+      const oplogPath = join(dshHome(), 'storages', 'obsidian-workbench', 'ops.jsonl')
+      try {
+        mkdirSync(dirname(oplogPath), { recursive: true })
+        appendFileSync(oplogPath, JSON.stringify({ ts: Date.now(), action: 'ai-apply', path: proposal.path, proposalId, reason: proposal.reason }) + '\n', 'utf8')
+      } catch { /* ignore */ }
+      return { ok: true, applied: true, contentHash: saved.contentHash, backupPath: saved.backupPath }
+    } catch (error) {
+      return errOf(error)
+    }
+  }
+
+  rejectProposal(proposalId: string): ToolResult<{ rejected: boolean }> {
+    const proposal = this.proposals.get(proposalId)
+    if (!proposal) return { ok: false, code: 'not_found', message: '建议不存在。' }
+    if (proposal.status === 'pending') proposal.status = 'rejected'
+    return { ok: true, rejected: true }
+  }
+
+  /** 撤销最近一次 AI 修改（一次；文件已被修改则拒绝撤销）。 */
+  async undoLastAiEdit(sessionId: string): Promise<ToolResult<{ restored: boolean; contentHash?: string }>> {
+    const undo = this.undoBySession.get(sessionId)
+    if (!undo) return { ok: false, code: 'not_found', message: '没有可撤销的 AI 修改。' }
+    const vault = this.vaultById(undo.vaultId)
+    if (!vault) return { ok: false, code: 'not_found', message: 'Vault 不存在' }
+    try {
+      const { abs } = resolveReadPath(vault.root, undo.path)
+      const current = readFileSync(abs, 'utf8')
+      const currentHash = sha256(current)
+      if (currentHash !== undo.newHash) {
+        return { ok: false, code: 'conflict', message: '文件在 AI 修改之后又被改动：撤销已拒绝。', relPath: undo.path, currentHash } as never
+      }
+      const saved = await this.saveNote({ vaultId: vault.id, path: undo.path, content: undo.oldContent, expectedHash: undo.newHash })
+      if (!saved.ok) return saved
+      this.undoBySession.delete(sessionId)
+      return { ok: true, restored: true, contentHash: saved.contentHash }
+    } catch (error) {
+      return errOf(error)
+    }
+  }
+
+  undoState(sessionId: string): { available: boolean; path?: string; appliedAt?: number } {
+    const undo = this.undoBySession.get(sessionId)
+    return undo ? { available: true, path: undo.path, appliedAt: undo.appliedAt } : { available: false }
+  }
+
   /** 记录一次 AI 修改（供设置面板与撤销展示）。 */
   noteAiEdit(vaultId: string, relPath: string): void {
     this.lastAiEditAt = Date.now()

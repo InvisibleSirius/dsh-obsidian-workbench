@@ -359,6 +359,43 @@ export function registerObsidianTools(scope: ToolScope, service: VaultService, b
       return { text: JSON.stringify(result, null, 2) }
     },
   }))
+
+  register(defineTool({
+    name: 'obsidian_propose_edit',
+    description: '为笔记中的一段原文创建修改建议（只创建建议，绝不写盘）：用户在编辑器中选中文字并选择操作（改写/精简/扩写/学术化/解释/提取要点/补充论证/检查逻辑/自定义），模型产出 new_text 并用本工具提交。用户在编辑器 Diff 卡中点击“接受”后，系统才会再次校验 expected_hash 并原子写盘；文件在建议生成期间被修改时拒绝应用。' + CITE,
+    parameters: {
+      vault_id: { type: 'string', description: 'Vault id（缺省用当前激活 Vault）' },
+      path: { type: 'string', required: true, description: '笔记相对路径' },
+      old_text: { type: 'string', required: true, description: '被替换的原文片段（必须与编辑器选区逐字一致）' },
+      new_text: { type: 'string', required: true, description: '建议的新文本' },
+      reason: { type: 'string', description: '操作类型：改写/精简/扩写/学术化/解释/提取要点/补充论证/检查逻辑/自定义' },
+      expected_hash: { type: 'string', required: true, description: '选区所在笔记当前的 contentHash（由编辑器提供，用于接受时冲突校验）' },
+      selection_start: { type: 'number', description: '选区起始字符偏移（可选）' },
+      selection_end: { type: 'number', description: '选区结束字符偏移（可选）' },
+    },
+    timeoutMs: 60000,
+    output: {
+      schema: { type: 'object', additionalProperties: false, properties: { text: { type: 'string', required: true } } },
+      render: function (_args, value) { return [{ type: 'text', text: value.text }] },
+    },
+    async execute(args: { vault_id?: string; path: string; old_text: string; new_text: string; reason?: string; expected_hash: string; selection_start?: number; selection_end?: number }, exec) {
+      const vault = service.vaultById(args.vault_id ?? '') ?? service.activeVault()
+      if (!vault) return { text: JSON.stringify({ ok: false, code: 'no_vault', message: '未配置任何 Vault。' }) }
+      const sessionId = (exec && typeof (exec as { agent?: { id?: string } }).agent?.id === 'string' ? (exec as { agent: { id: string } }).agent.id : '') || 'unknown'
+      const result = service.createProposal({
+        sessionId,
+        vaultId: vault.id,
+        path: args.path,
+        selectionStart: args.selection_start,
+        selectionEnd: args.selection_end,
+        oldText: args.old_text,
+        newText: args.new_text,
+        reason: args.reason ?? '修改建议',
+        expectedHash: args.expected_hash,
+      })
+      return { text: JSON.stringify(result, null, 2) }
+    },
+  }))
 }
 
 export { CITE, CITATION_FORMAT_GUIDE }

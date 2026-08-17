@@ -240,6 +240,45 @@ export function registerWebRoutes(scope: WebScope, service: VaultService, bus: C
     }
   })
 
+  // Phase 3：AI 修改建议（只建建议，接受才写盘）
+  route('/obsidian-workbench/proposals', async (req, res, query) => {
+    const session = query.get('session') ?? ''
+    if (req.method === 'GET') {
+      const path = query.get('path') ?? undefined
+      return sendJson(res, 200, { ok: true, proposals: service.listProposals(session, path) })
+    }
+    if (req.method === 'POST') {
+      try {
+        const body = JSON.parse(await readBody(req, 64 * 1024)) as { action?: string; proposal_id?: string }
+        if (body.action === 'accept') {
+          const result = await service.acceptProposal(body.proposal_id ?? '')
+          return sendJson(res, result.ok ? 200 : 409, result)
+        }
+        if (body.action === 'reject') {
+          const result = service.rejectProposal(body.proposal_id ?? '')
+          return sendJson(res, result.ok ? 200 : 400, result)
+        }
+        return sendJson(res, 400, { ok: false, code: 'invalid_action', message: '未知 action' })
+      } catch (error) {
+        return sendJson(res, 400, { ok: false, code: 'bad_request', message: String((error as Error)?.message ?? error) })
+      }
+    }
+    return sendJson(res, 405, { ok: false, code: 'method', message: '仅支持 GET/POST' })
+  })
+
+  // Phase 3：撤销最近一次 AI 修改（一次）
+  route('/obsidian-workbench/undo-ai', async (req, res, query) => {
+    const session = query.get('session') ?? ''
+    if (req.method === 'GET') {
+      return sendJson(res, 200, { ok: true, ...service.undoState(session) })
+    }
+    if (req.method === 'POST') {
+      const result = await service.undoLastAiEdit(session)
+      return sendJson(res, result.ok ? 200 : 409, result)
+    }
+    return sendJson(res, 405, { ok: false, code: 'method', message: '仅支持 GET/POST' })
+  })
+
   // Phase 1：受控 macOS 文件夹选择对话框（仅用户点击按钮时触发，不后台扫描）
   route('/obsidian-workbench/pick-folder', async (req, res) => {
     if (req.method !== 'POST') return sendJson(res, 405, { ok: false, code: 'method', message: '仅支持 POST' })
