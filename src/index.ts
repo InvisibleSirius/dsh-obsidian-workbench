@@ -3,7 +3,7 @@
  * Obsidian 研究工作台：Vault 授权/只读浏览/全文检索/引用/受控回写。
  * 装配：tools + settings + webServer + agents + approval 五类服务。
  */
-import type { Context } from 'cordis'
+import type { Context } from '@deepseek-ai/cordis'
 import type { SettingsNamespace, SettingsScope } from '@deepseek-ai/dsh-settings'
 import type { ApprovalService } from '@deepseek-ai/dsh-user-approval'
 import { Config, SETTINGS_NAMESPACE } from './vault/config.js'

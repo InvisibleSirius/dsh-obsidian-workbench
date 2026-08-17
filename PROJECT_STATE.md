@@ -5,17 +5,17 @@
 ```yaml
 baseline_commit: 1371a11 (gate7: v1.0.0-rc.0)
 current_branch: feature/notion-ai-editor
-current_phase: Gate 6（Release Candidate 验收；清单见文件末尾）
+current_phase: Gate 6 完成 — 全部 Gate（1/2/3A/3B/4/5/6）已验收并提交；剩余：无（发布生产留给外部操作员）
 phase_status:
   phase_1_2: done  # Vault 连接 + Reader/Editor 双模式，commit 49b319b
   phase_3_host: done  # obsidian_propose_edit 工具 + accept/reject/undo 主机流程，commit a9cd274
   phase_3_client: done  # AI 建议前端，commit 23d11f0；Gate 1 修复已提交（见下）
-last_completed_gate: Gate 5（完成：3180 真实模型 Sentinel 三问答 22/22 PASS；修复 CitationsTail matched prop 真实缺陷）
-last_successful_command: node scripts/dev-gate5.mjs（22/22）+ typecheck/lint/npm test 79/79 全绿
+last_completed_gate: Gate 6（完成：RC 验收 20/20 PASS；修复 scoped loader name 打包缺陷）
+last_successful_command: node scripts/dev-gate6.mjs（20/20）+ typecheck/lint/build/npm test 79/79 全绿
 last_exit_code: 0
 current_blocker: 无
-next_action: Gate 6 — RC 验收：typecheck/lint/build/全测试 + Gate 3A/B 对照 + Gate 4/5 证据 + 插件身份一致性 +
-             3180 连续冷启动三次 + 打包产物安装/卸载 + 无加载错误；更新全部文档并创建 RC commit
+next_action: 无（本会话目标全部达成）—— 发布生产 3080 需外部终端/Kimi 执行
+             （release-production.sh，新 tgz sha256 见 RELEASE_CHECKLIST）
 wip_patch: recovery/pre-gate3b-resume.patch  # 2026-08-17 交接快照（manifest 式清单+SHA256）
 recovery_audit:
   branch: feature/notion-ai-editor
@@ -182,16 +182,32 @@ production_profile_untouched: PARTIAL
 - 证据：recovery/gate5-evidence/gate5.json + 01~04 截图。
 - commit: fix(ui): read chain matched prop in CitationsTail + test(gate5): sentinel note/heading/selection Q&A with real model
 
-## Gate 3B—6 剩余计划（每 Gate：测试→更新本文件→独立 commit→自动下一 Gate）
+## Gate 6（已完成：Release Candidate 验收 20/20 PASS）
 
-- ~~**Gate 3B**~~：已完成（见上）。
-- ~~**Gate 4**~~：已完成（见上）。
-- ~~**Gate 5**~~：已完成（见上）。
-- **Gate 6（当前）**：Release Candidate 验收：typecheck/lint/build/全部单元测试 + Gate 3A/B 对照 + 真实 AI Proposal +
-  Diff 接受/拒绝/撤销 + expectedHash 冲突保护 + Sentinel 三问答 + 插件身份一致性检查 + 3180 连续冷启动三次 +
-  打包产物安装/卸载测试 + 无 loaded without registering/Failed to load plugins；更新 PROJECT_STATE/TEST_REPORT/
-  CHANGELOG/RELEASE_CHECKLIST/README.zh-CN；所有结论来自实际执行，未执行项只能标 NOT RUN/BLOCKED/FAILED。
-  commit: release(rc): Gate 6 acceptance evidence
+- 运行器：scripts/dev-gate6.mjs（自包含：质量门禁/打包/身份契约/冷启动×3/干净安装卸载/证据汇总/日志扫描）。
+- 结果 20/20：typecheck/lint/build/79 测试 / npm pack（sha256 11286c87…）/ 身份契约本地+live /
+  3180 冷启动 ×3（boot entries + client.js 200 + host health + 0 加载错误）/
+  rc-verify 干净克隆 + dsh plugin add tgz → 启动全绿 → remove → 无插件 0 错误 /
+  Gate 3A/B 对照 + Gate 4 27/27 + Gate 5 22/22 证据复核 / 全日志无加载错误。
+- **发现并修复打包缺陷（干净安装必挂）**：
+  - cordis.patch.yml insert.name 与 client banner id：裸名 'dsh-obsidian-workbench' →
+    npm 包名 '@dsh-external/dsh-obsidian-workbench'（与 dsh-noema 同约定）。
+    dsh plugin add 按 scoped 名安装；裸名只靠 link 环境存在，干净安装 loader import 报
+    ERR_MODULE_NOT_FOUND（Gate 6 在 rc-verify 实测复现后修复）。
+  - src import 'cordis'/'schemastery' → '@deepseek-ai/cordis'/'@deepseek-ai/schemastery'
+    （package.json peerDependencies 同步），隔离 Home 干净安装可解析。
+  - verify-plugin-identity.mjs 契约修订（PACKAGE_NAME 为准，PLUGIN_ID 降为别名兼容）；
+    release-production.sh boot/client URL 期望同步为 scoped 名。
+- 文档更新：TEST_REPORT / CHANGELOG / RELEASE_CHECKLIST / README.zh-CN（全部结论来自实际执行）。
+- commit: release(rc): Gate 6 acceptance + scoped loader name packaging fix
+
+## Gate 3B—6 状态（全部完成）
+
+- ~~**Gate 3B**~~：完成（A/B 模型链对照，见上）。
+- ~~**Gate 4**~~：完成（27/27，见上）。
+- ~~**Gate 5**~~：完成（22/22 + CitationsTail matched 修复，见上）。
+- ~~**Gate 6**~~：完成（20/20 + scoped loader name 修复，见上）。
+- 生产 3080 发布切换：**留给外部终端/Kimi 执行**（release-production.sh；本会话不得重启生产）。
 - **Gate 5**：fixtures/vault-editor 创建含 OBSIDIAN_LIVE_CONTEXT_SENTINEL_847291 的笔记；真实模型分别验证
   当前笔记问答/当前标题问答/当前选区问答：无需手动“加入上下文”；session.history 证明笔记内容进入请求；
   模型准确返回 Sentinel；回答显示 vault、相对路径、heading（行号可获得时）；点击来源可打开定位。

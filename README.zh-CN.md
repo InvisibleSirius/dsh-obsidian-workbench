@@ -1,7 +1,9 @@
 # dsh-obsidian-workbench v1.0.0-rc.0
 
-> 发布门禁：typecheck 0 errors；lint 0 failed；测试 54/54；打包产物安装/卸载/冷启动×3/浏览器冒烟全通过；
-> 发布脚本（成功/失败回滚）与回滚脚本已在 obsidian-verify 克隆 profile 演练通过。详见 TEST_REPORT.md 与 RELEASE_CHECKLIST.md。
+> 发布门禁（2026-08-17 Gate 6 复核）：typecheck 0 errors；lint 0 failed（26 文件）；测试 79/79；
+> 真实模型验收 Gate 3A/B（模型链对照）、Gate 4（AI 编辑端到端 27/27）、Gate 5（Sentinel 三问答 22/22）；
+> 打包产物安装/卸载/冷启动×3 全通过；打包缺陷（scoped loader name）已修复。
+> 详见 TEST_REPORT.md 与 RELEASE_CHECKLIST.md。
 
 DeepSeek Harness 的 **Obsidian 研究工作台**：以对话为中心，同时阅读本机 Obsidian 笔记、检索知识库、引用原文并安全回写内容。
 

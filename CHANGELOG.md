@@ -2,7 +2,7 @@
 
 ## 1.0.0-rc.0（2026-08-17）v1.0 Release Candidate
 
-### 本版本修复（Gate 0-7 连续推进）
+### 本版本修复（Gate 0-7 + 本轮 Gate 3B—6 连续推进）
 
 - Gate 0 修复：VaultService dispose/ensureIndex 生命周期竞态（索引定时器/DB 在 dispose 后泄漏，测试挂起）
 - Gate 1：插件身份契约脚本 scripts/verify-plugin-identity.mjs（包名/注册 ID/patch/banner/profile/boot 全链路比对）
@@ -34,11 +34,31 @@
   - 新增 lint 门禁（lib 产物 node --check，24 文件）
   - 版本号 1.0.0-rc.0；TEST_REPORT/RELEASE_CHECKLIST/ROADMAP 全量更新
 
+### 本轮（2026-08-17 接管后）Gate 3B—6 修复与验收
+
+- Gate 3B：scripts/run-gate3-ab.mjs 自包含 A/B 模型链运行器；
+  证明加载 dsh-obsidian-workbench 不影响模型链（A 13/13 + B 16/16，真实模型 1+1=2）
+- Gate 4：scripts/dev-gate4.mjs 真实 AI 编辑端到端 27/27 —— 模型真实调用 obsidian_propose_edit
+  （session.history tool 事件证据）；拒绝/接受/撤销/expectedHash 冲突保护全链路
+- Gate 5（真实缺陷修复）：conversation.chat.turnTail 是 chain slot —— selector 结果经框架作为
+  `matched` prop 注入组件；CitationsTail 此前误读 props.citations 导致来源卡片从不渲染。
+  修复后 Sentinel 三问答 22/22（含点击来源卡片打开定位）
+- Gate 6（打包缺陷修复，干净安装必挂问题）：
+  - cordis.patch.yml insert.name 与 client banner id 从裸名 'dsh-obsidian-workbench' 改为
+    npm 包名 '@dsh-external/dsh-obsidian-workbench'（与 dsh-noema 同约定）。
+    裸名只靠 link 环境存在，dsh plugin add 干净安装后 loader import 报 ERR_MODULE_NOT_FOUND。
+  - host 源码 import 'cordis'/'schemastery' 改为 '@deepseek-ai/cordis'/'@deepseek-ai/schemastery'，
+    package.json peerDependencies 同步修正，隔离 Home 下干净安装可解析。
+  - scripts/dev-gate6.mjs RC 验收 20/20：typecheck/lint/build/79 测试/打包/身份契约/
+    3180 冷启动 ×3/rc-verify 干净安装+卸载/历史证据复核/全日志无加载错误
+
 ### 测试
 
-- 54 项测试（paths/markdown/citations/mdrender/indexer/service-index/context-bus/context-entries/write）
-- typecheck 0 errors；lint 0 failed；打包产物安装副本上同样 54/54
-- 打包产物冷启动 ×3、安装/卸载、浏览器冒烟、发布/回滚演练全部通过（详见 TEST_REPORT.md）
+- 79 项测试（paths/markdown/citations/mdrender/indexer/service-index/context-bus/context-entries/
+  write/proposals/dev-inject/ask-context/editor）
+- typecheck 0 errors；lint 0 failed（26 文件）；打包产物安装副本上同样通过
+- 真实模型验收：Gate 3A/B（模型链对照）、Gate 4（AI 编辑 27/27）、Gate 5（Sentinel 三问答 22/22）
+- 打包产物冷启动 ×3、干净安装/卸载、Gate 6 RC 验收 20/20（详见 TEST_REPORT.md）
 
 ## 0.1.0（2026-08-16）第一阶段纵向切片
 

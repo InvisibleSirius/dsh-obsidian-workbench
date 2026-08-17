@@ -2,7 +2,7 @@
  * 插件设置：Vault 授权清单、写开关、预算与排除规则。
  * 通过 ctx.settings 注册，持久化于 ~/.dsh/settings.yaml，重启保留。
  */
-import z from 'schemastery'
+import z from '@deepseek-ai/schemastery'
 
 export interface VaultEntry {
   /** 稳定 id = canonical path 的 sha256 前 16 位。 */

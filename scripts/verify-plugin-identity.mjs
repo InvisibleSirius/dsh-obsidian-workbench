@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 /**
- * 插件身份契约校验（Gate 1）。
- * 以 Kimi 恢复后的可加载状态为唯一基线：
- *   PACKAGE_NAME = '@dsh-external/dsh-obsidian-workbench'（npm 包名）
- *   PLUGIN_ID    = 'dsh-obsidian-workbench'（加载器/Client 注册 ID）
+ * 插件身份契约校验（Gate 1；Gate 6 修订）。
+ *   PACKAGE_NAME = '@dsh-external/dsh-obsidian-workbench'（npm 包名 = loader insert.name = client banner id）
+ *   PLUGIN_ID    = 'dsh-obsidian-workbench'（历史短名，仅作别名兼容）
  *   HOST_NAME    = 'obsidian-workbench'（Host 导出 name = cordis.patch.yml insert.id）
+ *
+ * Gate 6 修订：insert.name 与 client banner id 改为 PACKAGE_NAME（scoped），
+ * 因为 dsh plugin add 按 scoped 名安装；裸名只靠 link 环境存在，干净安装必挂。
  *
  * 用法：
  *   node scripts/verify-plugin-identity.mjs                 # 本地产物 + 生产 profile 只读比对
@@ -83,15 +85,15 @@ if (pkg) {
   check('package.json.name === PACKAGE_NAME', pkg.name === PACKAGE_NAME, 'actual=' + pkg.name)
 }
 
-// 2. cordis.patch.yml：insert.id = HOST_NAME，insert.name = PLUGIN_ID
+// 2. cordis.patch.yml：insert.id = HOST_NAME，insert.name = PACKAGE_NAME（Gate 6 修复后）
 try {
   const patchText = readFileSync(join(ROOT, 'cordis.patch.yml'), 'utf8')
   const entries = extractInsertEntries(patchText)
-  const target = entries.find((e) => e.id === PLUGIN_ID || e.name === PLUGIN_ID || e.id === HOST_NAME)
+  const target = entries.find((e) => e.id === PACKAGE_NAME || e.name === PACKAGE_NAME || e.id === HOST_NAME || e.id === PLUGIN_ID || e.name === PLUGIN_ID)
   check('cordis.patch.yml 含 insert 条目', !!target, 'entries=' + JSON.stringify(entries))
   if (target) {
     check('cordis.patch.yml insert.id === HOST_NAME', target.id === HOST_NAME, 'actual=' + target.id)
-    check('cordis.patch.yml insert.name === PLUGIN_ID', target.name === PLUGIN_ID, 'actual=' + target.name)
+    check('cordis.patch.yml insert.name === PACKAGE_NAME', target.name === PACKAGE_NAME, 'actual=' + target.name)
   }
 } catch (error) {
   check('cordis.patch.yml 可读', false, String(error))
@@ -121,11 +123,11 @@ try {
   check('lib/index.js 可读', false, String(error))
 }
 
-// 5. Client Bundle banner 注册 ID === PLUGIN_ID
+// 5. Client Bundle banner 注册 ID === PACKAGE_NAME（Gate 6 后与 loader name 一致）
 try {
   const clientBundle = readFileSync(join(ROOT, 'lib/client.js'), 'utf8')
-  const bannerOk = new RegExp("__ModuleLoader__\\.load\\(\\s*\\{\\s*id:\\s*['\"]" + PLUGIN_ID + "['\"]").test(clientBundle)
-  check('Client banner 注册 ID === PLUGIN_ID', bannerOk)
+  const bannerOk = new RegExp("__ModuleLoader__\\.load\\(\\s*\\{\\s*id:\\s*['\"]" + PACKAGE_NAME.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + "['\"]").test(clientBundle)
+  check('Client banner 注册 ID === PACKAGE_NAME', bannerOk)
 } catch (error) {
   check('lib/client.js 可读', false, String(error))
 }
@@ -134,7 +136,7 @@ try {
 try {
   const tsdownSrc = readFileSync(join(ROOT, 'tsdown.config.ts'), 'utf8')
   const m = tsdownSrc.match(/const PLUGIN_ID = ["']([^"']+)["']/)
-  check('tsdown.config.ts PLUGIN_ID === PLUGIN_ID', m?.[1] === PLUGIN_ID, 'actual=' + m?.[1])
+  check('tsdown.config.ts PLUGIN_ID === PACKAGE_NAME', m?.[1] === PACKAGE_NAME, 'actual=' + m?.[1])
 } catch (error) {
   check('tsdown.config.ts 可读', false, String(error))
 }
@@ -144,11 +146,11 @@ try {
   const profilePkg = JSON.parse(readFileSync(join(PROFILE_DIR, 'package.json'), 'utf8'))
   const bundles = profilePkg?.dsh?.profile?.bundles ?? []
   const deps = profilePkg?.dependencies ?? {}
-  // 加载器 ID 恒为 PLUGIN_ID（来自 patch name）；npm 名可为 PACKAGE_NAME 或 PLUGIN_ID 别名。
-  check('profile bundles 含 PLUGIN_ID 或 PACKAGE_NAME',
-    bundles.includes(PLUGIN_ID) || bundles.includes(PACKAGE_NAME), 'bundles=' + JSON.stringify(bundles))
-  const depRef = deps[PLUGIN_ID] ?? deps[PACKAGE_NAME] ?? null
-  check('profile dependencies 含 PLUGIN_ID 或 PACKAGE_NAME', !!depRef, 'deps=' + Object.keys(deps).join(','))
+  // 加载器 ID（patch name）= PACKAGE_NAME；npm 依赖名可为 PACKAGE_NAME 或 PLUGIN_ID 别名。
+  check('profile bundles 含 PACKAGE_NAME 或 PLUGIN_ID',
+    bundles.includes(PACKAGE_NAME) || bundles.includes(PLUGIN_ID), 'bundles=' + JSON.stringify(bundles))
+  const depRef = deps[PACKAGE_NAME] ?? deps[PLUGIN_ID] ?? null
+  check('profile dependencies 含 PACKAGE_NAME 或 PLUGIN_ID', !!depRef, 'deps=' + Object.keys(deps).join(','))
   if (depRef) {
     if (typeof depRef === 'string' && depRef.startsWith('link:')) {
       let target = depRef.slice('link:'.length)
@@ -174,17 +176,17 @@ if (liveUrl) {
     const bootMatch = html.match(/window\.__DSH_BOOT__\s*=\s*(\{.*?\})\s*<\/script>/s)
     const boot = bootMatch ? JSON.parse(bootMatch[1]) : null
     const entries = Array.isArray(boot?.entries) ? boot.entries : []
-    const entry = entries.find((e) => e.id === PLUGIN_ID)
+    const entry = entries.find((e) => e.id === PACKAGE_NAME)
     if (!entry) {
-      check('boot entries 含 PLUGIN_ID (' + liveUrl + ')', false, 'entry not found（entries=' + entries.length + '）')
+      check('boot entries 含 PACKAGE_NAME (' + liveUrl + ')', false, 'entry not found（entries=' + entries.length + '）')
     } else {
-      check('boot entries 含 PLUGIN_ID', true)
-      check('boot url 指向 /plugins/<PLUGIN_ID>/client.js',
-        String(entry.url || '').includes('/plugins/' + PLUGIN_ID + '/client.js'), 'url=' + entry.url)
+      check('boot entries 含 PACKAGE_NAME', true)
+      check('boot url 指向 /plugins/<PACKAGE_NAME>/client.js',
+        String(entry.url || '').includes('/plugins/' + PACKAGE_NAME + '/client.js'), 'url=' + entry.url)
       try {
         const clientText = await (await fetch(new URL(entry.url, liveUrl))).text()
-        const bannerOk = new RegExp('__ModuleLoader__\\.load\\(\\s*\\{\\s*id:\\s*[\'\"]' + PLUGIN_ID + '[\'\"]').test(clientText)
-        check('在线 client bundle banner 注册 PLUGIN_ID', bannerOk)
+        const bannerOk = new RegExp('__ModuleLoader__\\.load\\(\\s*\\{\\s*id:\\s*[\'\"]' + PACKAGE_NAME.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '[\'\"]').test(clientText)
+        check('在线 client bundle banner 注册 PACKAGE_NAME', bannerOk)
       } catch (error) {
         check('在线 client bundle 可读取', false, String(error))
       }

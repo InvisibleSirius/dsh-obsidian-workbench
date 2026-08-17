@@ -150,8 +150,8 @@ health_until() {
   return 1
 }
 if ! health_until "$WEB_URL/" "" 10; then rollback "页面主体异常"; fi
-if ! health_until "$WEB_URL/" "dsh-obsidian-workbench" 10; then rollback "boot entries 缺少 dsh-obsidian-workbench"; fi
-if ! health_until "$WEB_URL/plugins/dsh-obsidian-workbench/client.js" "__ModuleLoader__" 15; then rollback "client bundle 不可达"; fi
+if ! health_until "$WEB_URL/" "@dsh-external/dsh-obsidian-workbench" 10; then rollback "boot entries 缺少 @dsh-external/dsh-obsidian-workbench"; fi
+if ! health_until "$WEB_URL/plugins/@dsh-external/dsh-obsidian-workbench/client.js" "__ModuleLoader__" 15; then rollback "client bundle 不可达"; fi
 log "Client Bundle 注册确认"
 PROFILE_LOG="$HOME/.dsh/$PROFILE.log"
 if grep -q "loaded without registering" "$PROFILE_LOG" 2>/dev/null; then rollback "日志含 loaded without registering"; fi

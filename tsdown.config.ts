@@ -3,11 +3,14 @@ import type { UserConfig } from 'tsdown'
 
 // 必须与 cordis.patch.yml 的 name（即 web 启动清单里的插件 id）一致，
 // 否则 client-modules 会报 "loaded without registering" 并阻断整个插件引导。
-const PLUGIN_ID = "dsh-obsidian-workbench"
+// Gate 6 修复：name 改为 npm 包名 '@dsh-external/dsh-obsidian-workbench'
+// （dsh plugin add 按该 scoped 名安装，loader import(name) 才能解析；
+// 裸名 'dsh-obsidian-workbench' 只靠 link 环境存在，干净安装必挂）。
+const PLUGIN_ID = '@dsh-external/dsh-obsidian-workbench'
 
 const CLIENT_EXTERNALS = [
   'react', 'react/jsx-runtime', 'react-dom', 'react-dom/client',
-  'cordis',
+  '@deepseek-ai/cordis',
   '@deepseek-ai/dsh-client-ui-slots',
   '@deepseek-ai/dsh-client-runtime/client',
 ]
