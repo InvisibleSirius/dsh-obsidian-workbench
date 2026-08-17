@@ -5,6 +5,7 @@
 import type { VaultService } from './service.js'
 import type { ContextBus } from './context-bus.js'
 import { devInjectionEnabled } from './dev-inject.js'
+import { PLUGIN_VERSION } from '../version.js'
 import { normalizeRelPath, PathError } from './paths.js'
 import { mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
@@ -85,7 +86,7 @@ export function registerWebRoutes(scope: WebScope, service: VaultService, bus: C
   }
 
   route('/obsidian-workbench/health', (_req, res) => {
-    sendJson(res, 200, { ok: true, service: 'dsh-obsidian-workbench', version: '0.1.0', pid: process.pid })
+    sendJson(res, 200, { ok: true, service: 'dsh-obsidian-workbench', version: PLUGIN_VERSION, pid: process.pid })
   })
 
   route('/obsidian-workbench/state', (_req, res) => {

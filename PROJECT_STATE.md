@@ -3,31 +3,50 @@
 > 会话恢复 / 重试时：先读本文件 → git status → 最近三个 commit，再从 next_action 继续。
 
 ```yaml
-baseline_commit: 1371a11 (gate7: v1.0.0-rc.0)
-current_branch: feature/notion-ai-editor
-current_phase: Gate 6 完成 — 全部 Gate（1/2/3A/3B/4/5/6）已验收并提交；剩余：无（发布生产留给外部操作员）
+baseline_commit: 4019596 起创建 release/1.0.0-rc.1 分支（rc.1 迁移安全修复 + 发布演练）
+current_branch: release/1.0.0-rc.1
+current_phase: rc.1 完成 — 迁移安全修复（Health 动态版本 / DSH_HOME 隔离 / 身份双模式门禁）
+               + Canary 生产旧形态克隆演练（成功发布 / 失败自动回滚 / 手工回滚 / 冷启动×3 全 PASS）；
+               剩余：生产 3080 实际发布（留给外部操作员）
 phase_status:
   phase_1_2: done  # Vault 连接 + Reader/Editor 双模式，commit 49b319b
   phase_3_host: done  # obsidian_propose_edit 工具 + accept/reject/undo 主机流程，commit a9cd274
   phase_3_client: done  # AI 建议前端，commit 23d11f0；Gate 1 修复已提交（见下）
-last_completed_gate: Gate 6（完成：RC 验收 20/20 PASS；修复 scoped loader name 打包缺陷）
-last_successful_command: node scripts/dev-gate6.mjs（20/20）+ typecheck/lint/build/npm test 79/79 全绿
+last_completed_gate: rc.1 演练（Canary web-migration-canary @ 3195；三路径全部通过）
+last_successful_command: typecheck/lint/build/84 测试全绿 + release/rollback 三路径演练 + 冷启动×3
 last_exit_code: 0
 current_blocker: 无
-next_action: 无（本会话目标全部达成）—— 发布生产 3080 需外部终端/Kimi 执行
-             （release-production.sh，新 tgz sha256 见 RELEASE_CHECKLIST）
+next_action: 生产 3080 发布需外部终端/Kimi 执行（release-production.sh，
+             rc.1 tgz sha256=c799e46894b17178cb16ae8c7143395f9336cfb18773ebb5c69d984dfc338688；
+             注意复核 dsh plugin add reconcile 后 super-injector bundle 条目）
 wip_patch: recovery/pre-gate3b-resume.patch  # 2026-08-17 交接快照（manifest 式清单+SHA256）
 recovery_audit:
-  branch: feature/notion-ai-editor
-  commits: a9cd274 feat(proposals) + 49b319b feat(editor) 已在树上
+  branch: release/1.0.0-rc.1
+  commits: 4019596 为祖先
   dirty_files: 无（tracked 全部 clean）
-  untracked: [recovery/, scripts/dev-gate3-model.mjs, scripts/run-gate3-ab.mjs]  # 保留，勿删
+  untracked: [scripts/dev-gate3-model.mjs, scripts/run-gate3-ab.mjs]  # 保留，勿删
   typecheck: PASS (exit 0)
   lint: PASS (exit 0)
-production_profile_untouched: PARTIAL
-  # 3080 从未被本任务重启/改写；但 obsidian-dev 与生产共享全局 ~/.dsh/settings.yaml，
-  # 开发写入会直接改动生产配置文档 —— 不再视为完全隔离，必须改为独立 DSH_HOME。
+production_profile_untouched: VERIFIED
+  # rc.1 演练全程使用 DSH_HOME=~/.dsh-obw-release-canary；演练前后生产
+  # ~/.dsh/profiles/web 三件套 SHA-256 逐一比对不变，3080 始终 200。
+  # recovery/ 已打包归档至 ~/dsh-release-evidence/（sha256 存档），不入 Git。
 ```
+
+## rc.1（2026-08-18）：迁移安全修复 + 生产发布演练（未发布生产）
+
+- Health 硬编码 0.1.0 → src/version.ts 运行时读 package.json；test/health-version.test.mjs 契约测试。
+- DSH_HOME 隔离：scripts/dsh-paths.sh 单点解析；release/rollback/dev-profile 全改；
+  备份含 MANIFEST + 三件套 SHA256SUMS；test/release-isolation.test.mjs 隔离与门禁模式测试。
+- 身份门禁双模式：--mode migration（发布前，live 允许 legacy/canonical，拒第三身份，服务可达硬要求）
+  / --mode strict（安装后与重启后，全链路必须 scoped）。
+- Canary 克隆生产旧形态（DSH_HOME=~/.dsh-obw-release-canary，web-migration-canary，3195）：
+  legacy 裸名 tgz 0.1.0 装配 → rc.1 成功迁移（14 项全过）→ 身份不一致包自动回滚（exit 1，复跑一致）
+  → 手工回滚（exit 0）→ 干净卸载/安装 → 冷启动×3 全绿。
+- 证据：~/dsh-release-evidence/rc1-rehearsal/（日志 + EVIDENCE.sha256）；
+  备份 backups/web-profile/20260818-*。
+- 教训（生产发布时必看）：profile 需 pnpm-workspace.yaml（autoInstallPeers: false + hoisted），
+  否则 pnpm add 解析 @deepseek-ai peer 走公网 404；dsh plugin add reconcile 会丢 link: bundle 条目。
 
 ## 执行边界（本轮）
 

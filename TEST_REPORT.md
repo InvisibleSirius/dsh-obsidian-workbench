@@ -1,4 +1,54 @@
-# TEST_REPORT — dsh-obsidian-workbench v1.0.0-rc.0
+# TEST_REPORT — dsh-obsidian-workbench v1.0.0-rc.1
+
+## rc.1 迁移安全修复 + 生产发布演练（2026-08-18，不发布生产）
+
+环境：同上。隔离 Canary：DSH_HOME=~/.dsh-obw-release-canary，profile=web-migration-canary，端口 3195，
+RESTART_MODE=profile。生产 3080 全程未修改/未重启，三轮演练前后 production profile
+package.json / cordis.patch.yml / pnpm-lock.yaml SHA-256 全部不变，页面始终 200。
+
+### 修复与测试
+
+- Health 动态版本：src/version.ts 运行时读包根 package.json；health 硬编码 0.1.0 已移除。
+  test/health-version.test.mjs（2 测试）：PLUGIN_VERSION === package.json.version；
+  HTTP 层 health.version === package.json.version 且 ≠ 0.1.0。
+- DSH_HOME 隔离：scripts/dsh-paths.sh 统一 DSH_ROOT="${DSH_HOME:-$HOME/.dsh}"；
+  release/rollback/dev-profile 全部改走 DSH_ROOT；备份含 MANIFEST（dsh_root/profile/时间/tarball）
+  + SHA256SUMS（package.json/cordis.patch.yml/pnpm-lock.yaml 三件套）。
+  test/release-isolation.test.mjs（3 测试）：路径解析隔离；脚本无 ~/.dsh 硬编码静态断言；
+  身份门禁模式矩阵（legacy→migration PASS/strict FAIL；canonical→strict PASS；第三身份→FAIL）。
+- 身份校验双模式：verify-plugin-identity.mjs --mode migration|strict（详见 CHANGELOG）。
+
+### 演练结果（证据 ~/dsh-release-evidence/rc1-rehearsal/，含 EVIDENCE.sha256）
+
+- 旧形态 Canary 基线：bundle/dep 均为裸名 dsh-obsidian-workbench（legacy tgz 0.1.0），
+  旧短名启动成功，Boot Entry=dsh-obsidian-workbench，legacy client URL 200 / scoped 404，页面 200。
+- 成功路径（exit 0，SUCCESS）：migration preflight PASS（legacy 被允许）→ 备份三件套 + shasum -c OK →
+  旧装配删除 → rc.1 scoped 安装 → strict local PASS → 仅一次重启（日志计数=1）→ 页面 200 →
+  health version=1.0.0-rc.1 → Boot Entry 仅 scoped → scoped client.js 200 / legacy 404 →
+  日志 0 条 loaded without registering / Failed to load plugins → deps/bundles 均规范化 scoped →
+  settings.yaml 中 Vault 配置原样保留（/state activeVault 不变）。
+- 失败自动回滚（exit 1，×2 复跑一致）：身份不一致包（scoped 包名 + legacy loader/banner）
+  → 安装成功但重启后 strict live 检出 boot entries 缺 scoped → 自动回滚 →
+  三件套与备份逐字节一致 → 旧版 0.1.0 重启 → 页面 200 → 原因与结果写入 profile release 日志。
+- 手工回滚（exit 0）：再次升级 rc.1 成功后运行 rollback-production.sh →
+  备份 SHA256 校验 OK → 恢复 legacy → 旧版 0.1.0 重启 → 页面 200 → Boot Entry 回到 legacy。
+- 干净卸载：dsh plugin remove 后重启 → 页面 200、boot 无 obsidian 条目、deps/bundles 无残留、0 错误。
+- 干净安装 rc.1：dsh plugin add 后重启 → scoped Boot Entry、health 1.0.0-rc.1。
+- 冷启动 ×3：三次均 page 200 + health 1.0.0-rc.1 + scoped Boot Entry + 0 引导错误。
+- 质量门禁：typecheck 0 / lint 0（27 文件）/ build 0 / 测试 84/84（79 + health 2 + 隔离 3）。
+
+### 已知差异（演练环境，非缺陷）
+
+- Canary 的 pnpm-lock.yaml 为本地重新生成（生产 lockfile 内 link: 相对路径按原目录深度书写，
+  直接复制会在新 Home 下产生错误符号链接）；内容与生产等价（同依赖集 + legacy tgz）。
+- Canary profiles/node_modules 符号链接森林复制自生产（仅链接不复制内容）；
+  其中 dsh-obsidian-workbench 链接被有意跳过，由 profile 内 legacy tgz 安装提供旧形态。
+- dsh plugin add 的 reconcile 会在 bundles 中丢掉 link: 形式的 @dsh-external/dsh-super-injector
+  （remove 后自愈）；与 workbench 身份无关，生产发布时需人工复核该条目。
+- Canary 关键前提：profile 内需 pnpm-workspace.yaml（autoInstallPeers: false + nodeLinker: hoisted），
+  否则 pnpm add 会从公网 registry 解析 @deepseek-ai peer 并失败（404）。生产 profile 已有此文件。
+
+---
 
 日期：2026-08-17（Gate 0-7 + 本轮 Gate 3B—6 连续推进）
 环境：macOS（arm64）/ Node v24.14.0 / pnpm 11.22.0 / DSH CLI 0.1.0-rc.6 全局安装
@@ -37,9 +87,10 @@ exit code：0
 exit code：0
 命令：npm pack
 exit code：0
-产物：dsh-external-dsh-obsidian-workbench-1.0.0-rc.0.tgz
-完整性：Gate 6 重打包 sha256 = 11286c87916a7b547e805a3b83e401cf33b1e6a103baa7458fdd6ab3b1dede36
-（含 Gate 5 CitationsTail matched 修复 + Gate 6 scoped-name 修复）
+产物：dsh-external-dsh-obsidian-workbench-1.0.0-rc.1.tgz
+完整性（rc.1，2026-08-18 最终回归后）：sha256 = c799e46894b17178cb16ae8c7143395f9336cfb18773ebb5c69d984dfc338688
+（含 Health 动态版本 + DSH_HOME 隔离 + 身份双模式修复；受控位置搜索确认无同名异内容文件）
+历史：rc.0 sha256 = 11286c87916a7b547e805a3b83e401cf33b1e6a103baa7458fdd6ab3b1dede36
 
 ## 5. 插件身份契约
 
@@ -97,7 +148,7 @@ loaded without registering、Failed to load plugins。
   为 scoped 名（@dsh-external/dsh-obsidian-workbench），逻辑未变。
 - 生产 3080 在整个开发期间持续 200，未被重启或修改（本会话未执行发布切换）。
 
-## 已知限制（如实记录，不阻塞 v1.0.0-rc.0）
+## 已知限制（如实记录，不阻塞 v1.0.0-rc.1）
 
 - 生产 live 上下文注入复核（Gate 5 遗留）：需发布重启生产后按 RELEASE_CHECKLIST 执行
   （本会话内共享 session 污染无法验证；隔离环境已 22/22 验证）。

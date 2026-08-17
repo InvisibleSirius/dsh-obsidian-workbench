@@ -1,9 +1,10 @@
-# dsh-obsidian-workbench v1.0.0-rc.0
+# dsh-obsidian-workbench v1.0.0-rc.1
 
-> 发布门禁（2026-08-17 Gate 6 复核）：typecheck 0 errors；lint 0 failed（26 文件）；测试 79/79；
+> 发布门禁（2026-08-18 rc.1 复核）：typecheck 0 errors；lint 0 failed（27 文件）；测试 84/84；
 > 真实模型验收 Gate 3A/B（模型链对照）、Gate 4（AI 编辑端到端 27/27）、Gate 5（Sentinel 三问答 22/22）；
-> 打包产物安装/卸载/冷启动×3 全通过；打包缺陷（scoped loader name）已修复。
-> 详见 TEST_REPORT.md 与 RELEASE_CHECKLIST.md。
+> 打包产物安装/卸载/冷启动×3 全通过；Health 版本与 package.json 一致；
+> 旧名称 → scoped 名称迁移、成功发布、失败自动回滚、手工回滚已在隔离 Canary（3195）全链路演练通过；
+> 生产 3080 全程未受影响。详见 TEST_REPORT.md 与 RELEASE_CHECKLIST.md。
 
 DeepSeek Harness 的 **Obsidian 研究工作台**：以对话为中心，同时阅读本机 Obsidian 笔记、检索知识库、引用原文并安全回写内容。
 

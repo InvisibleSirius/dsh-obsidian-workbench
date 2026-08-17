@@ -8,3 +8,4 @@ fixtures/vault/*.md
 .playwright-cli/
 backups/
 
+recovery/

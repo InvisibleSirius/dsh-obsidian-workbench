@@ -12,9 +12,20 @@
  *   node scripts/verify-plugin-identity.mjs                 # 本地产物 + 生产 profile 只读比对
  *   node scripts/verify-plugin-identity.mjs --profile <dir> # 指定 profile 目录
  *   node scripts/verify-plugin-identity.mjs --live <url>    # 同时在线校验 boot entries 期待 ID
+ *   node scripts/verify-plugin-identity.mjs --mode migration|strict
  *
- * 任何一项不一致 → exit 1；网络类检查不可达 → 标记 SKIP 但默认不失败
- * （除非 --strict-network）。
+ * 模式（v1.0.0-rc.1 身份迁移门禁）：
+ *   migration（发布前 preflight）：live Boot Entry 允许 legacy 短名（PLUGIN_ID）或
+ *     canonical scoped 名（PACKAGE_NAME）；服务必须可达且确为目标工作台；
+ *     拒绝无法解释的第三个 obsidian-workbench 身份；本地产物始终严格 scoped。
+ *   strict（安装后/重启后）：package.json.name / cordis.patch.yml insert.name /
+ *     client banner / profile dependencies / bundles / live Boot Entry / Client URL
+ *     全部必须 canonical scoped 名；出现 legacy 即 FAIL。
+ *   默认（不传 --mode）：本地产物严格；profile 允许两种形态；live 要求 scoped
+ *     （网络不可达按 SKIP 处理，除非 --strict-network）。
+ *
+ * 任何一项不一致 → exit 1；默认模式网络类检查不可达 → 标记 SKIP 但默认不失败
+ * （除非 --strict-network）；migration/strict 模式 --live 不可达一律 FAIL。
  */
 import { readFileSync, existsSync, realpathSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -38,6 +49,11 @@ function argValue(flag) {
 const profileArg = argValue('--profile')
 const liveUrl = argValue('--live')
 const strictNetwork = args.includes('--strict-network')
+const mode = argValue('--mode') || 'default'
+if (!['default', 'migration', 'strict'].includes(mode)) {
+  console.error('未知 --mode：' + mode + '（可选 default|migration|strict）')
+  process.exit(2)
+}
 const PROFILE_DIR = resolve(profileArg || join(DSH_HOME, 'profiles', 'web'))
 
 const failures = []
@@ -70,6 +86,7 @@ function extractInsertEntries(yamlText) {
 }
 
 console.log('== 插件身份契约 ==')
+console.log('   模式: ' + mode)
 console.log('   项目根: ' + ROOT)
 console.log('   目标 profile: ' + PROFILE_DIR)
 
@@ -146,11 +163,28 @@ try {
   const profilePkg = JSON.parse(readFileSync(join(PROFILE_DIR, 'package.json'), 'utf8'))
   const bundles = profilePkg?.dsh?.profile?.bundles ?? []
   const deps = profilePkg?.dependencies ?? {}
-  // 加载器 ID（patch name）= PACKAGE_NAME；npm 依赖名可为 PACKAGE_NAME 或 PLUGIN_ID 别名。
-  check('profile bundles 含 PACKAGE_NAME 或 PLUGIN_ID',
-    bundles.includes(PACKAGE_NAME) || bundles.includes(PLUGIN_ID), 'bundles=' + JSON.stringify(bundles))
+  const isOurs = (n) => typeof n === 'string' && n.includes('obsidian-workbench')
+  const thirdBundles = bundles.filter((b) => isOurs(b) && b !== PACKAGE_NAME && b !== PLUGIN_ID)
+  const thirdDeps = Object.keys(deps).filter((d) => isOurs(d) && d !== PACKAGE_NAME && d !== PLUGIN_ID)
+  check('profile 无第三身份（bundles）', thirdBundles.length === 0, 'unknown=' + JSON.stringify(thirdBundles))
+  check('profile 无第三身份（dependencies）', thirdDeps.length === 0, 'unknown=' + JSON.stringify(thirdDeps))
+  const bundlesHasCanonical = bundles.includes(PACKAGE_NAME)
+  const bundlesHasLegacy = bundles.includes(PLUGIN_ID)
+  const depsHasCanonical = PACKAGE_NAME in deps
+  const depsHasLegacy = PLUGIN_ID in deps
+  if (mode === 'strict') {
+    check('profile bundles 仅含 PACKAGE_NAME（strict）', bundlesHasCanonical && !bundlesHasLegacy,
+      'bundles=' + JSON.stringify(bundles))
+    check('profile dependencies 仅含 PACKAGE_NAME（strict）', depsHasCanonical && !depsHasLegacy,
+      'deps=' + Object.keys(deps).join(','))
+  } else {
+    // migration / default：加载器 ID（patch name）= PACKAGE_NAME；npm 依赖名可为 PACKAGE_NAME 或 PLUGIN_ID 别名。
+    check('profile bundles 含 PACKAGE_NAME 或 PLUGIN_ID',
+      bundlesHasCanonical || bundlesHasLegacy, 'bundles=' + JSON.stringify(bundles))
+    check('profile dependencies 含 PACKAGE_NAME 或 PLUGIN_ID',
+      depsHasCanonical || depsHasLegacy, 'deps=' + Object.keys(deps).join(','))
+  }
   const depRef = deps[PACKAGE_NAME] ?? deps[PLUGIN_ID] ?? null
-  check('profile dependencies 含 PACKAGE_NAME 或 PLUGIN_ID', !!depRef, 'deps=' + Object.keys(deps).join(','))
   if (depRef) {
     if (typeof depRef === 'string' && depRef.startsWith('link:')) {
       let target = depRef.slice('link:'.length)
@@ -170,29 +204,57 @@ try {
 
 // 8. /dsh-client-modules 期待 ID（在线，可选）
 if (liveUrl) {
+  const networkHardFail = mode !== 'default' || strictNetwork
   try {
+    // 8a. 服务可达 + 确为目标工作台（migration/strict 必查）
+    if (mode === 'migration' || mode === 'strict') {
+      try {
+        const healthRes = await fetch(new URL('/obsidian-workbench/health', liveUrl))
+        const healthBody = await healthRes.json()
+        check('工作台服务可达（/obsidian-workbench/health）', healthRes.status === 200 && healthBody?.ok === true,
+          'status=' + healthRes.status)
+        check('health service 确为目标工作台',
+          healthBody?.service === PLUGIN_ID || healthBody?.service === PACKAGE_NAME,
+          'service=' + String(healthBody?.service))
+      } catch (error) {
+        check('工作台服务可达（/obsidian-workbench/health）', false, String(error))
+      }
+    }
     const html = await (await fetch(liveUrl)).text()
     // 直接解析 window.__DSH_BOOT__ JSON，避免脆弱的正则提取
     const bootMatch = html.match(/window\.__DSH_BOOT__\s*=\s*(\{.*?\})\s*<\/script>/s)
     const boot = bootMatch ? JSON.parse(bootMatch[1]) : null
     const entries = Array.isArray(boot?.entries) ? boot.entries : []
+    const isOurs = (e) => String(e?.id ?? '').includes('obsidian-workbench')
     const entry = entries.find((e) => e.id === PACKAGE_NAME)
-    if (!entry) {
-      check('boot entries 含 PACKAGE_NAME (' + liveUrl + ')', false, 'entry not found（entries=' + entries.length + '）')
+    const legacyEntry = entries.find((e) => e.id === PLUGIN_ID)
+    const thirdEntries = entries.filter((e) => isOurs(e) && e.id !== PACKAGE_NAME && e.id !== PLUGIN_ID)
+    check('boot entries 无第三身份', thirdEntries.length === 0,
+      'unknown=' + thirdEntries.map((e) => e.id).join(','))
+    if (mode === 'strict' && legacyEntry) {
+      check('boot entries 不含 legacy 短名（strict）', false, 'legacy id=' + PLUGIN_ID)
+    }
+    if (!entry && !(mode === 'migration' && legacyEntry)) {
+      check('boot entries 含期待身份 (' + liveUrl + ')', false,
+        'entry not found（entries=' + entries.length + ', mode=' + mode + '）')
     } else {
-      check('boot entries 含 PACKAGE_NAME', true)
-      check('boot url 指向 /plugins/<PACKAGE_NAME>/client.js',
-        String(entry.url || '').includes('/plugins/' + PACKAGE_NAME + '/client.js'), 'url=' + entry.url)
-      try {
-        const clientText = await (await fetch(new URL(entry.url, liveUrl))).text()
-        const bannerOk = new RegExp('__ModuleLoader__\\.load\\(\\s*\\{\\s*id:\\s*[\'\"]' + PACKAGE_NAME.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '[\'\"]').test(clientText)
-        check('在线 client bundle banner 注册 PACKAGE_NAME', bannerOk)
-      } catch (error) {
-        check('在线 client bundle 可读取', false, String(error))
+      check('boot entries 含期待身份' + (entry ? '（canonical scoped）' : '（legacy，migration 模式允许）'), true)
+      if (entry) {
+        check('boot url 指向 /plugins/<PACKAGE_NAME>/client.js',
+          String(entry.url || '').includes('/plugins/' + PACKAGE_NAME + '/client.js'), 'url=' + entry.url)
+        try {
+          const clientText = await (await fetch(new URL(entry.url, liveUrl))).text()
+          const bannerOk = new RegExp('__ModuleLoader__\\.load\\(\\s*\\{\\s*id:\\s*[\'\"]' + PACKAGE_NAME.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '[\'\"]').test(clientText)
+          check('在线 client bundle banner 注册 PACKAGE_NAME', bannerOk)
+        } catch (error) {
+          check('在线 client bundle 可读取', false, String(error))
+        }
+      } else {
+        notes.push('live Boot Entry 为 legacy 短名 ' + PLUGIN_ID + '（migration 模式允许，strict 将拒绝）')
       }
     }
   } catch (error) {
-    if (strictNetwork) {
+    if (networkHardFail) {
       check('boot 在线校验 (' + liveUrl + ')', false, String(error))
     } else {
       console.log('  SKIP boot 在线校验 (' + liveUrl + ') — ' + String(error).slice(0, 120))

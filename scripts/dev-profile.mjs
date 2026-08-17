@@ -9,12 +9,14 @@ import { openSync, closeSync, readFileSync, existsSync, rmSync, appendFileSync }
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-// 支持环境覆盖：DSH_PROFILE / DSH_PORT / DSH_HOST（verify profile、发布脚本复用）。
+// 支持环境覆盖：DSH_PROFILE / DSH_PORT / DSH_HOST / DSH_HOME（verify profile、发布脚本复用）。
+// DSH_HOME 设置时全部路径落在其下，绝不读写 ~/.dsh。
 const PROFILE = process.env.DSH_PROFILE || 'obsidian-dev'
 const HOST = process.env.DSH_HOST || '127.0.0.1'
 const PORT = Number(process.env.DSH_PORT || 3180)
-const LOG = join(homedir(), '.dsh', PROFILE + '.log')
-const PID_FILE = join(homedir(), '.dsh', PROFILE + '.pid')
+const DSH_ROOT = process.env.DSH_HOME || join(homedir(), '.dsh')
+const LOG = join(DSH_ROOT, PROFILE + '.log')
+const PID_FILE = join(DSH_ROOT, PROFILE + '.pid')
 const URL = 'http://' + HOST + ':' + PORT + '/'
 
 function readPid() {

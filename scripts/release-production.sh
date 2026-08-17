@@ -1,11 +1,13 @@
 #!/bin/bash
 # release-production.sh — dsh-obsidian-workbench 生产发布（固定版本打包产物）。
 #
-# 步骤：备份 → 基线校验 → 安装固定版本 tgz → 身份检查 → 仅一次重启 → 健康检查
+# 步骤：备份 → migration-aware preflight → 安装固定版本 tgz → strict 本地身份检查
+#       → 仅一次重启 → 健康检查 + strict 在线身份检查
 #       → 失败自动回滚并再次启动 → 输出成功/回滚状态。
 #
 # 环境覆盖（克隆 profile 演练用）：
 #   DSH_PROFILE  目标 profile 名（默认 web）
+#   DSH_HOME     隔离 Home（默认 $HOME/.dsh；设置后绝不读写 ~/.dsh）
 #   WEB_URL      健康检查基址（默认 http://127.0.0.1:3080）
 #   RESTART_MODE web-restart（默认，POST /web-restart）| profile（dev-profile.mjs stop/start）
 #   DSH_PORT     配合 RESTART_MODE=profile 使用
@@ -21,9 +23,10 @@ WEB_URL="${WEB_URL:-http://127.0.0.1:3080}"
 RESTART_MODE="${RESTART_MODE:-web-restart}"
 PORT="${DSH_PORT:-3180}"
 TARBALL="${1:-${TARBALL:-}}"
-PROFILE_DIR="$HOME/.dsh/profiles/$PROFILE"
+# DSH_HOME 隔离：DSH_ROOT / PROFILE_DIR / PROFILE_LOG / RELEASE_LOG
+source "$ROOT/scripts/dsh-paths.sh"
+LOG="$RELEASE_LOG"
 BACKUP_DIR="$ROOT/backups/web-profile/$(date +%Y%m%d-%H%M%S)"
-LOG="$PROFILE_DIR-release.log"
 
 if [ -z "$TARBALL" ] || [ ! -f "$TARBALL" ]; then
   echo "usage: $0 <plugin.tgz>  （或 TARBALL=<path> $0）" >&2
@@ -47,7 +50,7 @@ health() {
   if [ -n "$want" ]; then
     if ! grep -q "$want" <<< "$body"; then
       echo "[release] health FAIL url=$url marker-missing=$want" >>"$LOG"
-      printf '%s' "$body" >"$PROFILE_DIR-release-debug.txt"
+      printf '%s' "$body" >"${PROFILE_DIR}-release-debug.txt"
       return 1
     fi
   fi
@@ -65,8 +68,8 @@ wait_http() {
 
 restart_once() {
   if [ "$RESTART_MODE" = "profile" ]; then
-    DSH_PROFILE="$PROFILE" DSH_PORT="$PORT" node "$ROOT/scripts/dev-profile.mjs" stop || true
-    DSH_PROFILE="$PROFILE" DSH_PORT="$PORT" node "$ROOT/scripts/dev-profile.mjs" start
+    DSH_HOME="$DSH_ROOT" DSH_PROFILE="$PROFILE" DSH_PORT="$PORT" node "$ROOT/scripts/dev-profile.mjs" stop || true
+    DSH_HOME="$DSH_ROOT" DSH_PROFILE="$PROFILE" DSH_PORT="$PORT" node "$ROOT/scripts/dev-profile.mjs" start
   else
     curl -s -X POST --max-time 30 "$WEB_URL/web-restart" -o /dev/null
     sleep 3
@@ -80,14 +83,17 @@ rollback() {
     cp "$BACKUP_DIR/package.json" "$PROFILE_DIR/package.json"
     cp "$BACKUP_DIR/cordis.patch.yml" "$PROFILE_DIR/cordis.patch.yml"
     if [ -f "$BACKUP_DIR/pnpm-lock.yaml" ]; then cp "$BACKUP_DIR/pnpm-lock.yaml" "$PROFILE_DIR/pnpm-lock.yaml"; fi
-    (cd "$PROFILE_DIR" && pnpm install --offline --frozen-lockfile >/dev/null 2>&1 || pnpm install >/dev/null 2>&1 || true)
+    (cd "$PROFILE_DIR" && DSH_HOME="$DSH_ROOT" pnpm install --offline --frozen-lockfile >/dev/null 2>&1 || DSH_HOME="$DSH_ROOT" pnpm install >/dev/null 2>&1 || true)
+    echo "[release] 回滚：package.json / cordis.patch.yml / pnpm-lock.yaml 已从 $BACKUP_DIR 恢复" >>"$LOG"
+  else
+    echo "[release] 回滚：备份目录 $BACKUP_DIR 不存在，仅重启" >>"$LOG"
   fi
   restart_once || true
   sleep 2
   if wait_http; then
-    echo "[release] 回滚完成：服务已恢复，基线配置已还原。"
+    echo "[release] 回滚完成：服务已恢复，基线配置已还原。原因：$reason" | tee -a "$LOG"
   else
-    echo "[release] 回滚失败：服务未恢复，请人工介入（备份在 $BACKUP_DIR）。"
+    echo "[release] 回滚失败：服务未恢复，请人工介入（备份在 $BACKUP_DIR）。原因：$reason" | tee -a "$LOG"
     exit 1
   fi
   exit 1
@@ -98,38 +104,46 @@ if [ ! -d "$PROFILE_DIR" ]; then fail "profile 目录不存在：$PROFILE_DIR"; 
 if ! command -v dsh >/dev/null 2>&1; then fail "dsh CLI 不在 PATH"; exit 2; fi
 if ! command -v pnpm >/dev/null 2>&1; then fail "pnpm 不在 PATH"; exit 2; fi
 if ! health "$WEB_URL/"; then fail "发布前服务不可达：$WEB_URL"; exit 2; fi
-log "前置检查通过：$WEB_URL 可达"
+log "前置检查通过：$WEB_URL 可达（DSH_ROOT=$DSH_ROOT PROFILE=$PROFILE）"
 
-# ── 1. 备份 ──
+# ── 1. 备份（MANIFEST 记录 DSH_ROOT/Profile；SHA256SUMS 覆盖全部恢复单元） ──
 mkdir -p "$BACKUP_DIR"
 cp "$PROFILE_DIR/package.json" "$BACKUP_DIR/package.json"
 cp "$PROFILE_DIR/cordis.patch.yml" "$BACKUP_DIR/cordis.patch.yml"
 [ -f "$PROFILE_DIR/pnpm-lock.yaml" ] && cp "$PROFILE_DIR/pnpm-lock.yaml" "$BACKUP_DIR/pnpm-lock.yaml"
-( cd "$BACKUP_DIR" && shasum -a 256 package.json cordis.patch.yml > SHA256SUMS )
+{
+  echo "dsh_root=$DSH_ROOT"
+  echo "profile=$PROFILE"
+  echo "created_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  echo "tarball=$TARBALL"
+} > "$BACKUP_DIR/MANIFEST"
+( cd "$BACKUP_DIR" && shasum -a 256 package.json cordis.patch.yml > SHA256SUMS
+  [ -f pnpm-lock.yaml ] && shasum -a 256 pnpm-lock.yaml >> SHA256SUMS )
+( cd "$BACKUP_DIR" && shasum -a 256 -c SHA256SUMS >/dev/null )
 log "备份完成：$BACKUP_DIR"
-cat "$BACKUP_DIR/SHA256SUMS" | tee -a "$LOG"
+cat "$BACKUP_DIR/MANIFEST" "$BACKUP_DIR/SHA256SUMS" | tee -a "$LOG"
 
-# ── 2. 基线校验（发布前身份契约 + 健康） ──
-if ! node "$ROOT/scripts/verify-plugin-identity.mjs" --profile "$PROFILE_DIR" --live "$WEB_URL/" >/dev/null 2>&1; then
-  fail "发布前身份契约不通过，中止（未做任何修改）。"
+# ── 2. 发布前 preflight（migration-aware：live 允许 legacy 或 canonical，拒绝第三身份） ──
+if ! node "$ROOT/scripts/verify-plugin-identity.mjs" --mode migration --profile "$PROFILE_DIR" --live "$WEB_URL/" >>"$LOG" 2>&1; then
+  fail "发布前 migration preflight 不通过，中止（未做任何修改）。"
   exit 1
 fi
-log "基线身份契约通过"
+log "migration preflight 通过"
 
 # ── 3. 安装固定版本 ──
 log "安装：$TARBALL"
-dsh plugin --profile "$PROFILE" remove dsh-obsidian-workbench >/dev/null 2>&1 || true
-dsh plugin --profile "$PROFILE" remove @dsh-external/dsh-obsidian-workbench >/dev/null 2>&1 || true
-if ! dsh plugin --profile "$PROFILE" add "$TARBALL" >>"$LOG" 2>&1; then
+DSH_HOME="$DSH_ROOT" dsh plugin --profile "$PROFILE" remove dsh-obsidian-workbench >/dev/null 2>&1 || true
+DSH_HOME="$DSH_ROOT" dsh plugin --profile "$PROFILE" remove @dsh-external/dsh-obsidian-workbench >/dev/null 2>&1 || true
+if ! DSH_HOME="$DSH_ROOT" dsh plugin --profile "$PROFILE" add "$TARBALL" >>"$LOG" 2>&1; then
   rollback "安装失败（pnpm add 非零退出）"
 fi
 log "安装完成"
 
-# ── 4. 重启前身份检查 ──
-if ! node "$ROOT/scripts/verify-plugin-identity.mjs" --profile "$PROFILE_DIR" >/dev/null 2>&1; then
-  rollback "安装后本地身份契约不通过"
+# ── 4. 重启前身份检查（strict local：不接受 legacy） ──
+if ! node "$ROOT/scripts/verify-plugin-identity.mjs" --mode strict --profile "$PROFILE_DIR" >>"$LOG" 2>&1; then
+  rollback "安装后本地 strict 身份契约不通过"
 fi
-log "安装后本地身份契约通过"
+log "安装后本地 strict 身份契约通过"
 
 # ── 5. 仅一次重启 ──
 log "重启（模式=$RESTART_MODE，仅一次）"
@@ -153,16 +167,15 @@ if ! health_until "$WEB_URL/" "" 10; then rollback "页面主体异常"; fi
 if ! health_until "$WEB_URL/" "@dsh-external/dsh-obsidian-workbench" 10; then rollback "boot entries 缺少 @dsh-external/dsh-obsidian-workbench"; fi
 if ! health_until "$WEB_URL/plugins/@dsh-external/dsh-obsidian-workbench/client.js" "__ModuleLoader__" 15; then rollback "client bundle 不可达"; fi
 log "Client Bundle 注册确认"
-PROFILE_LOG="$HOME/.dsh/$PROFILE.log"
 if grep -q "loaded without registering" "$PROFILE_LOG" 2>/dev/null; then rollback "日志含 loaded without registering"; fi
 if grep -q "Failed to load plugins" "$PROFILE_LOG" 2>/dev/null; then rollback "日志含 Failed to load plugins"; fi
 log "无引导错误"
 
-# ── 9-10. 终态 ──
-if node "$ROOT/scripts/verify-plugin-identity.mjs" --profile "$PROFILE_DIR" --live "$WEB_URL/" >>"$LOG" 2>&1; then
-  log "发布成功：$TARBALL @ $WEB_URL（身份契约全 PASS）"
+# ── 9-10. 终态（strict live：Boot Entry / Client URL 全部 scoped，不接受 legacy） ──
+if node "$ROOT/scripts/verify-plugin-identity.mjs" --mode strict --profile "$PROFILE_DIR" --live "$WEB_URL/" >>"$LOG" 2>&1; then
+  log "发布成功：$TARBALL @ $WEB_URL（strict 身份契约全 PASS）"
   echo "[release] SUCCESS"
   exit 0
 else
-  rollback "发布后身份契约不通过"
+  rollback "发布后 strict 在线身份契约不通过"
 fi

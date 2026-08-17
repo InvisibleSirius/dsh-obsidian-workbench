@@ -1,5 +1,35 @@
 # CHANGELOG — dsh-obsidian-workbench
 
+## 1.0.0-rc.1（2026-08-18）迁移安全修复 + 生产发布演练（不发布生产）
+
+### 修复
+
+- Health 端点不再硬编码 0.1.0：新增 src/version.ts，运行时从包根 package.json 读取版本；
+  /obsidian-workbench/health 返回实际构建版本（本版 1.0.0-rc.1）。
+  回归测试 test/health-version.test.mjs 断言 health.version === package.json.version。
+- DSH_HOME 隔离：scripts/release-production.sh / rollback-production.sh / dev-profile.mjs
+  统一 DSH_ROOT="${DSH_HOME:-$HOME/.dsh}"；设置 DSH_HOME 时不读写 ~/.dsh。
+  备份目录新增 MANIFEST（DSH_ROOT / Profile 名）与全量 SHA256SUMS
+  （package.json + cordis.patch.yml + pnpm-lock.yaml）。
+  隔离测试 test/release-isolation.test.mjs 证明测试 DSH_HOME 下生产 ~/.dsh 零变化。
+- 身份校验拆分两个模式（scripts/verify-plugin-identity.mjs --mode）：
+  - preflight（migration-aware）：live Boot Entry 允许 legacy 短名或 canonical scoped 名，
+    拒绝无法解释的第三身份；本地待发布产物仍严格 scoped。
+  - strict（post-install）：package.json.name / cordis.patch.yml insert.name / client banner /
+    profile dependencies / bundles / live Boot Entry / Client URL 全部必须 scoped 名，
+    不再接受 legacy。
+  release-production.sh：发布前 migration preflight → 安装后重启前 strict local → 重启后 strict live。
+
+### 演练（全部在隔离 Canary：DSH_HOME=~/.dsh-obw-release-canary，profile web-migration-canary，端口 3195）
+
+- 克隆生产旧形态（legacy 短名装配）→ rc.1 成功升级：legacy preflight 通过、备份 SHA256 正确、
+  旧短名装配删除、scoped 包安装、仅一次重启、页面 200、health version=1.0.0-rc.1、
+  Boot Entry 仅 scoped、Client URL scoped、无引导错误、dependencies/bundles 规范化、
+  Vault 配置与插件设置保留、生产 3080 全程 200。
+- 失败自动回滚：身份不一致包 → 严格检查失败 → 自动回滚 → 配置/lockfile 恢复 → 旧版重启 → 200。
+- 手工回滚：rollback-production.sh 恢复备份（SHA-256 校验）→ 旧版重启 → 页面恢复。
+- 本轮不运行生产发布、不改生产 profile、不重启 3080、不连接真实 Vault。
+
 ## 1.0.0-rc.0（2026-08-17）v1.0 Release Candidate
 
 ### 本版本修复（Gate 0-7 + 本轮 Gate 3B—6 连续推进）
