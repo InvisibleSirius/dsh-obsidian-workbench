@@ -5,21 +5,23 @@
 ```yaml
 baseline_commit: 1371a11 (gate7: v1.0.0-rc.0)
 current_branch: feature/notion-ai-editor
-current_phase: Phase 3 Client UI（AI 建议前端：选区动作、Diff、接受/拒绝/重生成/撤销）
+current_phase: Gate 4（真实 AI 编辑端到端；Gate 5/6 计划见文件末尾）
 phase_status:
   phase_1_2: done  # Vault 连接 + Reader/Editor 双模式，commit 49b319b
   phase_3_host: done  # obsidian_propose_edit 工具 + accept/reject/undo 主机流程，commit a9cd274
   phase_3_client: done  # AI 建议前端，commit 23d11f0；Gate 1 修复已提交（见下）
-last_completed_gate: Gate 2（完成：dev-only 注入 + 真实 Chrome 浏览器验收 20/20）
-last_successful_command: node scripts/dev-cdp.mjs verify-proposal（20/20 PASS）+ npm test（79/79 PASS）
+last_completed_gate: Gate 3B（完成：3180 obsidian-dev 加载插件后模型链 16/16 PASS；A/B 均通过）
+last_successful_command: node scripts/run-gate3-ab.mjs all（A 13/13 + B 16/16，ab-comparison 结论 PASS）+ typecheck/lint/build/npm test 79/79 全绿
 last_exit_code: 0
 current_blocker: 无
-next_action: Gate 3 — 最小隔离 Profile 模型链 A/B 诊断（A: 不加载插件发 1+1；B: 加载插件重复；进程退出时收集 exit code/signal/日志/OOM 证据）
-wip_patch: recovery/notion-ai-editor-wip.patch  # 2026-08-17 恢复会话保存，132 行
+next_action: Gate 4 — 3180 真实 AI 编辑端到端（fixtures/vault-editor，模型真实调用 obsidian_propose_edit；
+             拒绝/接受/撤销/expectedHash 冲突保护；不得用 dev-inject 冒充）
+wip_patch: recovery/pre-gate3b-resume.patch  # 2026-08-17 交接快照（manifest 式清单+SHA256）
 recovery_audit:
   branch: feature/notion-ai-editor
   commits: a9cd274 feat(proposals) + 49b319b feat(editor) 已在树上
-  dirty_files: [src/client/api.ts, src/client/store.ts, src/client/ui/InputButton.tsx, src/client/ui/Reader.tsx]
+  dirty_files: 无（tracked 全部 clean）
+  untracked: [recovery/, scripts/dev-gate3-model.mjs, scripts/run-gate3-ab.mjs]  # 保留，勿删
   typecheck: PASS (exit 0)
   lint: PASS (exit 0)
 production_profile_untouched: PARTIAL
@@ -29,9 +31,12 @@ production_profile_untouched: PARTIAL
 
 ## 执行边界（本轮）
 
-- 分支 feature/notion-ai-editor；开发环境跑在 3180；不重启/不改生产 3080；不运行发布脚本。
+- 分支 feature/notion-ai-editor；开发环境跑在 3180（obsidian-dev）与 3280（gate3-min）；
+  不重启/不改生产 3080；不运行发布脚本。
 - **开发环境必须使用独立 DSH_HOME（~/.dsh-obsidian-dev）**，不得再写生产 ~/.dsh/settings.yaml；
-  只连接 fixtures/vault-editor。
+  只连接 fixtures/vault-editor；**不得连接真实 Vault**。
+- 已确认 Provider：opencode-go / DeepSeek V4 Pro（Gate 3A 已证明，不得重新调查 Provider、不复制凭据、
+  不读取/输出 credentials 文件）。
 - 开发用 fixtures/vault 或用户复制的测试 Vault；只有需用户选定真实 Vault 时才暂停一次。
 - 复用已完成的索引/路径安全/引用/上下文总线/原子写/备份/冲突检测/Proposal 主机流程，不重写。
 - case-document-intake skill 已加载：本任务为软件开发，非案件任务且无资料包路径 → prepare_case_bundle 不适用（已评估，跳过）。
@@ -112,3 +117,51 @@ production_profile_untouched: PARTIAL
   撤销后恢复 → 停止/冷启动 → 配置保留。
 - sentinel 字符串：OBSIDIAN_LIVE_CONTEXT_SENTINEL_847291
   （真实模型测试计划：隔离 headless profile 或 dev UI 会话，避免生产旧代码污染；发布重启后复核）。
+
+## Gate 3A（已完成：最小 Profile 无插件模型链）
+
+- 环境：3280 gate3-min（bundles 仅 dsh-base + dsh-web-app，无 Obsidian 插件）、DSH_HOME=~/.dsh-obsidian-dev、
+  headless Chrome CDP 9222（--disable-gpu）。
+- 结果：8/8 PASS —— 页面就绪（无 API Key 引导阻塞）/会话创建/模型选择器出现/
+  显式选中 opencode-go·DeepSeek V4 Pro/输入框写入 1+1=？/发送按钮可用/点击发送/
+  真实 assistant 消息出现（1+1=2）。
+- 证据：recovery/gate3-evidence/a-min-no-plugin.json + a-min-no-plugin.png。
+- 测试脚本（Kim 会话遗留，保留为参考）：scripts/dev-gate3-model.mjs；
+  正式自包含运行器：scripts/run-gate3-ab.mjs（A/B 一次跑完，端口检查+起停+证据+对比）。
+
+## Gate 3B（已完成：加载插件后模型链验证）
+
+- 运行器：scripts/run-gate3-ab.mjs（自包含：端口检查→Chrome CDP 9222→按需起 3280/3180→健康检查→
+  CDP 真实模型测试→session.history/插件注册/控制台证据→finally 只关本次启动的子进程；ps 被沙箱
+  拒绝时安全降级为“身份不明即拒绝复用”；绝不触碰 3080；日志在 recovery/gate3-evidence/）。
+- 结果（node scripts/run-gate3-ab.mjs all）：
+  - A（3280 gate3-min 无插件）13/13 PASS；B（3180 obsidian-dev 加载插件）16/16 PASS。
+  - B 覆盖：HTTP 200/无 API Key 引导/__DSH_BOOT__.entries 含 dsh-obsidian-workbench/工作台 UI 挂载
+    （.obw-toggle/.obw-drawer）/host /obsidian-workbench/health ok（pid 42720）/会话创建/显式选中
+    opencode-go·DeepSeek V4 Pro/发送/真实 assistant 消息 1+1=2/session.history 含 user/message(seq=7)
+    与 assistant/message(seq=25 "1+1=2。")/控制台无 loaded without registering、Failed to load plugins、
+    未捕获异常/进程存活；子进程退出 code=0 signal=null。
+- 结论（ab-comparison.json）：A/B 均通过，加载 dsh-obsidian-workbench 不影响模型链。
+- 调试修正：assistant 文本在 data.message.content（非 data.content）；事件类型为 user/message 与
+  assistant/message；DOM 出现答案时尚在流式 chunk，history 检查改为轮询等待 assistant/message 落盘。
+- 质量门禁：typecheck 0 / lint 0（26 文件）/ build 0 / npm test 79/79 PASS。
+- commit: test(gate3): verify model chain with and without obsidian plugin
+
+## Gate 3B—6 剩余计划（每 Gate：测试→更新本文件→独立 commit→自动下一 Gate）
+
+- ~~**Gate 3B**~~：已完成（见上）。
+- **Gate 4（当前）**：真实 AI 编辑端到端（3180 + fixtures/vault-editor）：连接→打开→编辑模式→选中文字→AI 改写→
+  验证指令进入 session.history→模型真实调用 obsidian_propose_edit→Proposal 创建时磁盘不变→Diff 显示→
+  拒绝后磁盘不变→再生成→接受后磁盘变化→撤销恢复→外部修改后接受旧 Proposal→expectedHash 冲突拒绝。
+  **不得用 dev-inject 冒充真实模型验收**（注入设施仅保留为 UI 单测）。
+  commit: test(gate4): real-model AI edit proposal end-to-end
+- **Gate 5**：fixtures/vault-editor 创建含 OBSIDIAN_LIVE_CONTEXT_SENTINEL_847291 的笔记；真实模型分别验证
+  当前笔记问答/当前标题问答/当前选区问答：无需手动“加入上下文”；session.history 证明笔记内容进入请求；
+  模型准确返回 Sentinel；回答显示 vault、相对路径、heading（行号可获得时）；点击来源可打开定位。
+  不得仅凭 Context Chip、输入框出现提问或 HTTP 200 判定通过。
+  commit: test(gate5): sentinel note/heading/selection Q&A with real model
+- **Gate 6**：Release Candidate 验收：typecheck/lint/build/全部单元测试 + Gate 3A/B 对照 + 真实 AI Proposal +
+  Diff 接受/拒绝/撤销 + expectedHash 冲突保护 + Sentinel 三问答 + 插件身份一致性检查 + 3180 连续冷启动三次 +
+  打包产物安装/卸载测试 + 无 loaded without registering/Failed to load plugins；更新 PROJECT_STATE/TEST_REPORT/
+  CHANGELOG/RELEASE_CHECKLIST/README.zh-CN；所有结论来自实际执行，未执行项只能标 NOT RUN/BLOCKED/FAILED。
+  commit: release(rc): Gate 6 acceptance evidence
