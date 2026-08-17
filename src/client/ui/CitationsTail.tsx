@@ -47,8 +47,13 @@ export function selectVaultCitations(owner: TurnTailOwner): { citations: ReturnT
   return { citations, vaults: [] }
 }
 
-export function CitationsTail(props: { citations: ReturnType<typeof extractCitations> }): React.ReactElement | null {
-  const citations = props.citations ?? []
+/**
+ * chain 组件：selector 返回的 matched 值由框架作为 `matched` prop 注入。
+ * 注意：renderSlotChain 的 entry.select(ownerProps) 结果即 matched，
+ * 组件从 props.matched.citations 读取（此前误读 props.citations 导致永不渲染 —— Gate 5 修复）。
+ */
+export function CitationsTail(props: { matched?: { citations: ReturnType<typeof extractCitations> } }): React.ReactElement | null {
+  const citations = props.matched?.citations ?? []
   if (!citations.length) return null
 
   const open = (c: ReturnType<typeof extractCitations>[number]): void => {

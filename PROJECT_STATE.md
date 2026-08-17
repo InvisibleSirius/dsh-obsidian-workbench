@@ -5,18 +5,17 @@
 ```yaml
 baseline_commit: 1371a11 (gate7: v1.0.0-rc.0)
 current_branch: feature/notion-ai-editor
-current_phase: Gate 5（真实笔记问答 Sentinel；Gate 6 计划见文件末尾）
+current_phase: Gate 6（Release Candidate 验收；清单见文件末尾）
 phase_status:
   phase_1_2: done  # Vault 连接 + Reader/Editor 双模式，commit 49b319b
   phase_3_host: done  # obsidian_propose_edit 工具 + accept/reject/undo 主机流程，commit a9cd274
   phase_3_client: done  # AI 建议前端，commit 23d11f0；Gate 1 修复已提交（见下）
-last_completed_gate: Gate 4（完成：3180 真实 AI 编辑端到端 27/27 PASS，模型真实调用 obsidian_propose_edit）
-last_successful_command: node scripts/dev-gate4.mjs（27/27）+ typecheck/lint/npm test 79/79 全绿
+last_completed_gate: Gate 5（完成：3180 真实模型 Sentinel 三问答 22/22 PASS；修复 CitationsTail matched prop 真实缺陷）
+last_successful_command: node scripts/dev-gate5.mjs（22/22）+ typecheck/lint/npm test 79/79 全绿
 last_exit_code: 0
 current_blocker: 无
-next_action: Gate 5 — fixtures/vault-editor 建含 OBSIDIAN_LIVE_CONTEXT_SENTINEL_847291 的笔记，
-             真实模型验证当前笔记/当前标题/选区问答（无需手动加入上下文、history 证明、返回 Sentinel、
-             引用卡片可点击定位）
+next_action: Gate 6 — RC 验收：typecheck/lint/build/全测试 + Gate 3A/B 对照 + Gate 4/5 证据 + 插件身份一致性 +
+             3180 连续冷启动三次 + 打包产物安装/卸载 + 无加载错误；更新全部文档并创建 RC commit
 wip_patch: recovery/pre-gate3b-resume.patch  # 2026-08-17 交接快照（manifest 式清单+SHA256）
 recovery_audit:
   branch: feature/notion-ai-editor
@@ -167,15 +166,32 @@ production_profile_untouched: PARTIAL
 - 证据：recovery/gate4-evidence/gate4.json + 01~05 截图。
 - commit: test(gate4): real-model AI edit proposal end-to-end
 
+## Gate 5（已完成：真实笔记问答 Sentinel 22/22 PASS）
+
+- 运行器：scripts/dev-gate5.mjs（自包含：起 3180 + Chrome CDP → 三问答 → 证据 → 关子进程）。
+- fixture：fixtures/vault-editor/Sentinel测试笔记.md（含唯一字符串 OBSIDIAN_LIVE_CONTEXT_SENTINEL_847291）。
+- Q1 询问当前笔记 / Q2 询问当前标题 / Q3 编辑模式选中 Sentinel 行 + AI 菜单“询问”：
+  三项均无需先手动点击“加入上下文”；request/header.system（renderPrompt 产物）证明 obsidian 上下文
+  与 Sentinel 进入模型请求；模型准确返回 Sentinel；回答含 [vault:vault-editor/Sentinel测试笔记.md:L6-L6]
+  格式引用；点击来源卡片（.obw-cite 打开按钮）→ Reader 打开并定位到该笔记。
+- **发现并修复真实缺陷**：conversation.chat.turnTail 是 chain slot —— renderSlotChain 的
+  entry.select(ownerProps) 结果经框架作为 `matched` prop 注入组件；CitationsTail 此前误读
+  props.citations（永远为空）导致来源卡片从不渲染。已改为 props.matched?.citations
+  （src/client/ui/CitationsTail.tsx，注释记录原因）。
+- 质量门禁：typecheck 0 / lint 0（26 文件）/ npm test 79/79 PASS。
+- 证据：recovery/gate5-evidence/gate5.json + 01~04 截图。
+- commit: fix(ui): read chain matched prop in CitationsTail + test(gate5): sentinel note/heading/selection Q&A with real model
+
 ## Gate 3B—6 剩余计划（每 Gate：测试→更新本文件→独立 commit→自动下一 Gate）
 
 - ~~**Gate 3B**~~：已完成（见上）。
 - ~~**Gate 4**~~：已完成（见上）。
-- **Gate 5（当前）**：fixtures/vault-editor 创建含 OBSIDIAN_LIVE_CONTEXT_SENTINEL_847291 的笔记；真实模型分别验证
-  当前笔记问答/当前标题问答/当前选区问答：无需手动“加入上下文”；session.history 证明笔记内容进入请求；
-  模型准确返回 Sentinel；回答显示 vault、相对路径、heading（行号可获得时）；点击来源可打开定位。
-  不得仅凭 Context Chip、输入框出现提问或 HTTP 200 判定通过。
-  commit: test(gate5): sentinel note/heading/selection Q&A with real model
+- ~~**Gate 5**~~：已完成（见上）。
+- **Gate 6（当前）**：Release Candidate 验收：typecheck/lint/build/全部单元测试 + Gate 3A/B 对照 + 真实 AI Proposal +
+  Diff 接受/拒绝/撤销 + expectedHash 冲突保护 + Sentinel 三问答 + 插件身份一致性检查 + 3180 连续冷启动三次 +
+  打包产物安装/卸载测试 + 无 loaded without registering/Failed to load plugins；更新 PROJECT_STATE/TEST_REPORT/
+  CHANGELOG/RELEASE_CHECKLIST/README.zh-CN；所有结论来自实际执行，未执行项只能标 NOT RUN/BLOCKED/FAILED。
+  commit: release(rc): Gate 6 acceptance evidence
 - **Gate 5**：fixtures/vault-editor 创建含 OBSIDIAN_LIVE_CONTEXT_SENTINEL_847291 的笔记；真实模型分别验证
   当前笔记问答/当前标题问答/当前选区问答：无需手动“加入上下文”；session.history 证明笔记内容进入请求；
   模型准确返回 Sentinel；回答显示 vault、相对路径、heading（行号可获得时）；点击来源可打开定位。
