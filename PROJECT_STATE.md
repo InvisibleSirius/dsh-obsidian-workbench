@@ -1,61 +1,45 @@
-# PROJECT_STATE — dsh-obsidian-workbench v1.0 RC 推进状态
+# PROJECT_STATE — dsh-obsidian-workbench
 
 > 会话恢复 / 重试时：先读本文件 → git status → 最近三个 commit，再从 next_action 继续。
 
 ```yaml
-baseline_commit: b642e49 (chore: checkpoint Kimi-recovered web baseline)
-current_branch: main
-current_phase: v1.0.0-rc.0 完成（Gate 0-7 全部通过；生产切换门禁待外部操作员）
-last_completed_gate: Gate 7（完整发布验收，打包产物+发布/回滚脚本演练全通过）
-last_successful_command: release/rollback 演练 exit 0（obsidian-verify 克隆 profile）
+baseline_commit: 1371a11 (gate7: v1.0.0-rc.0)
+current_branch: feature/notion-ai-editor
+current_phase: Notion-AI 编辑工作流（Phase 1 Vault 连接 → Phase 2 编辑双模式 → Phase 3 AI 建议 → Phase 4 真实模型验证 → Phase 5 模式面板 → 20 步验收）
+last_completed_gate: v1.0.0-rc.0 发布验收（基线）
+last_successful_command: git checkout -b feature/notion-ai-editor
 last_exit_code: 0
-current_blocker: 生产切换需外部终端/Kimi K3 执行（重启会中断本会话工具链）
-next_action: 由外部操作员按 RELEASE_CHECKLIST.md 执行 scripts/release-production.sh（TARBALL=…1.0.0-rc.0.tgz）
+current_blocker: 无
+next_action: 实现 host 侧（validateVault/readNoteRaw/saveNote/pick-folder/file-state/oplog 路由 + obsidian_save_note 工具）→ 测试 → 客户端 Reader/Editor 双模式与设置页连接 UX
 production_profile_untouched: true
 ```
 
-## 身份契约（不得擅自改动）
+## 执行边界（本轮）
 
-- npm 包名 PACKAGE_NAME = `@dsh-external/dsh-obsidian-workbench`（版本 1.0.0-rc.0）
-- 插件注册 ID PLUGIN_ID = `dsh-obsidian-workbench`（patch name = client banner = boot entry）
-- Host 导出 name = patch insert.id = `obsidian-workbench`
-- 校验：`npm run verify:identity [-- --profile <dir>] [-- --live <url>]`
+- 分支 feature/notion-ai-editor；obsidian-dev@3180 继续；不重启/不改生产 3080；不运行发布脚本。
+- 开发用 fixtures/vault 或用户复制的测试 Vault；只有需用户选定真实 Vault 时才暂停一次。
+- 复用已完成的索引/路径安全/引用/上下文总线/原子写/备份/冲突检测，不重写。
+- case-document-intake skill 已加载：本任务为软件开发，非案件任务且无资料包路径 → prepare_case_bundle 不适用（已评估，跳过）。
 
-## Profile 现状
+## 关键既有资产（复用）
 
-- 生产 web @ 3080：运行中（旧版已加载代码），全程未重启/未修改；发布切换待外部操作员。
-- obsidian-dev @ 3180：运行中（link 安装，开发用）。
-- obsidian-verify @ 3190：已停止（tgz 打包产物安装/卸载/发布演练均已完成）。
+- src/vault/paths.ts：resolveReadPath/resolveWritePath（符号链接防逃逸）、normalizeRelPath
+- src/vault/write.ts：gateMode/gateApproval/atomicWrite/backupBefore/sha256/logOp
+- src/vault/service.ts：VaultService（tree/readNote/search/rebuild/watcher）、dshHome
+- src/vault/context-bus.ts：ContextBus + renderContextForSession（systemPrompt 注入通道）+ consumeAtStep
+- src/client/ui/Reader.tsx：安全 mdrender 元素树、TOC、反链、wikilink 跳转
+- src/client/ui/SettingsPage.tsx：Vault 授权/激活/移除/写开关/重建索引
 
-## 发布物料（本次产出）
+## Phase 1+2 设计（已定）
 
-- 打包产物：dsh-external-dsh-obsidian-workbench-1.0.0-rc.0.tgz（项目根，144.1 kB）
-- scripts/release-production.sh（备份→基线校验→安装固定版本→身份检查→仅一次重启→健康检查→失败自动回滚）
-- scripts/rollback-production.sh（SHA256 校验→还原→重启→恢复）
-- scripts/verify-plugin-identity.mjs / scripts/dev-profile.mjs / scripts/lint.mjs
-- RELEASE_CHECKLIST.md / TEST_REPORT.md / CHANGELOG.md / SECURITY.md / ROADMAP.md / README.zh-CN.md
-- 测试 54/54；typecheck 0；lint 0；打包副本上测试 54/54
+- 手动保存 = 显式用户行为，免审批；但 writeMode==='ask' 且 vault.allowWrite 才允许（只读模式拒绝）。
+- AI 修改必须经 obsidian_propose_edit 建议 → UI Diff → 接受（再次 expectedHash 校验）→ 一次撤销。
+- 编辑器用受控 textarea（CodeMirror 引入有打包风险，功能版本优先，数据安全不降级）；
+  EOL 保留：加载 raw，textarea 用 \n，保存时按原始 eol 还原。
+- 外部修改检测：GET file-state（mtime+hash 轻量轮询 4s）；冲突保存拒绝并展示当前内容。
+- macOS 目录选择：用户点按钮 → Host 端 osascript choose folder（受控对话框，不后台扫描）。
 
-## 生产备份
+## 20 步验收（Phase 完成后逐项执行，含真实模型 sentinel 测试）
 
-- `backups/web-profile/20260817-005000/`（Gate 0 基线，SHA256SUMS）
-- 发布/回滚脚本每次运行都会生成新备份目录（不入 git）
-
-## Gate 记录（摘要）
-
-- Gate 0 ✔：基线冻结 + 备份 + checkpoint；修复 dispose 竞态。
-- Gate 1 ✔：身份契约脚本全 PASS（含生产只读在线比对）。
-- Gate 2 ✔：obsidian-dev 隔离 profile；冷启动验证。
-- Gate 3 ✔：只读纵向切片浏览器冒烟；refreshState 修复；context-bus 测试。
-- Gate 4 ✔：FTS 覆盖路径/标题/tags；增量/监听/重命名；Reader 反链；hr 桥接崩溃修复。
-- Gate 5 ✔：比较两篇/选中文本/询问类；systemPrompt section 注入通道（notice 折叠不可见，实测）；
-  多 Vault 同名按 vaultId+relPath。
-- Gate 6 ✔：受控写入全链路（默认关/审批/原子写/冲突/备份/oplog）；生产 live 默认只读探针。
-- Gate 7 ✔：打包产物安装/卸载/冷启动×3/浏览器冒烟/发布脚本成功+失败回滚/回滚脚本，全部在克隆 profile 演练通过；
-  生产 3080 全程 200 未受影响。
-
-## 遗留复核项（发布重启后）
-
-1. live 模型可见性：新会话加入笔记上下文 → 模型回答能引用笔记内容（RELEASE_CHECKLIST）。
-2. 审批 UI approve/reject 全流程（fixture Vault）。
-3. /web-restart、/vision-qwen-config 等既有插件端点回归。
+见用户需求第七节；sentinel 字符串：OBSIDIAN_LIVE_CONTEXT_SENTINEL_847291
+（真实模型测试计划：隔离 headless profile 或 dev UI 会话，避免生产旧代码污染；发布重启后复核）。

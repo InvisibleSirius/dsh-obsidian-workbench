@@ -43,7 +43,7 @@ export interface WriteContext {
   onChanged: (relPath: string) => void
 }
 
-function sha256(text: string): string {
+export function sha256(text: string): string {
   return createHash('sha256').update(text).digest('hex')
 }
 

@@ -332,6 +332,33 @@ export function registerObsidianTools(scope: ToolScope, service: VaultService, b
       return { text: JSON.stringify(result, null, 2) }
     },
   }))
+
+  register(defineTool({
+    name: 'obsidian_save_note',
+    description: '手动保存整篇笔记（编辑器全文件保存，显式用户行为，无需额外审批）。必须提供 expected_hash（上次读取得到的 contentHash）；文件在此期间被外部修改时拒绝覆盖并返回冲突信息（current_hash/current_content）。写开关关闭或 Vault 未授权写入时返回 write_disabled。成功返回新 content_hash 与 mtime。' + CITE,
+    parameters: {
+      vault_id: { type: 'string', description: 'Vault id（缺省用当前激活 Vault）' },
+      path: { type: 'string', required: true, description: '笔记相对路径' },
+      content: { type: 'string', required: true, description: '保存的完整新内容（UTF-8）' },
+      expected_hash: { type: 'string', required: true, description: '上次读取的 contentHash（冲突保护）' },
+    },
+    timeoutMs: 60000,
+    output: {
+      schema: { type: 'object', additionalProperties: false, properties: { text: { type: 'string', required: true } } },
+      render: function (_args, value) { return [{ type: 'text', text: value.text }] },
+    },
+    async execute(args: { path: string; content: string; expected_hash: string; vault_id?: string }) {
+      const vault = service.vaultById(args.vault_id ?? '') ?? service.activeVault()
+      if (!vault) return { text: JSON.stringify({ ok: false, code: 'no_vault', message: '未配置任何 Vault。' }) }
+      const result = await service.saveNote({
+        vaultId: vault.id,
+        path: args.path,
+        content: args.content,
+        expectedHash: args.expected_hash,
+      })
+      return { text: JSON.stringify(result, null, 2) }
+    },
+  }))
 }
 
 export { CITE, CITATION_FORMAT_GUIDE }

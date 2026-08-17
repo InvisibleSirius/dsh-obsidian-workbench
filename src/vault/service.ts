@@ -5,7 +5,7 @@
  * 受控写入委托 write.ts、会话上下文总线。
  */
 import { createHash } from 'node:crypto'
-import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, watch } from 'node:fs'
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, watch } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, normalize, resolve } from 'node:path'
 import type { SettingsScope } from '@deepseek-ai/dsh-settings'
@@ -19,11 +19,12 @@ import {
   normalizeRelPath,
   READABLE_IMAGE_EXT,
   resolveReadPath,
+  resolveWritePath,
   sniffBinary,
 } from './paths.js'
 import { buildCitation } from '../shared/citations.js'
 import type { ContextEntry } from './context-bus.js'
-import { createNote, appendNote, updateNote } from './write.js'
+import { createNote, appendNote, updateNote, sha256 } from './write.js'
 import type { WriteResult } from './write.js'
 import type { VaultEntry, WorkbenchConfig } from './config.js'
 import { DEFAULT_EXCLUDED_DIRS } from './paths.js'
@@ -726,6 +727,181 @@ export class VaultService {
       vaults: cfg.vaults.map((v) => ({ id: v.id, name: v.name, confirmed: v.confirmed, allowWrite: v.allowWrite, stats: this.indexStatus(v.id) })),
       writeMode: cfg.writeMode,
     }
+  }
+
+  // ── Phase 2：Vault 连接 / 原始读取 / 手动保存 ──
+
+  private lastSaveAt: number | null = null
+  private lastAiEditAt: number | null = null
+
+  /** 设置面板显示用：最近一次保存 / AI 修改时间与备份开关。 */
+  opsInfo(): { lastSaveAt: number | null; lastAiEditAt: number | null; backupEnabled: boolean } {
+    return { lastSaveAt: this.lastSaveAt, lastAiEditAt: this.lastAiEditAt, backupEnabled: this.config().backupEnabled }
+  }
+
+  /** 校验目录是否可作为 Vault（不持久化）：canonical 路径、目录存在、Markdown 文件数。 */
+  async validateVault(inputPath: string): Promise<ToolResult<{ root: string; name: string; fileCount: number; hasObsidian: boolean }>> {
+    const raw = String(inputPath || '').trim()
+    if (!raw) return { ok: false, code: 'invalid_path', message: '路径为空' }
+    try {
+      const resolved = normalizeUnicode(resolve(raw))
+      const stat = statSync(resolved)
+      if (!stat.isDirectory()) return { ok: false, code: 'not_found', message: '不是目录：' + raw }
+      const real = normalizeUnicode(realpathSync(resolved))
+      let fileCount = 0
+      for (const rel of walkMarkdownFiles(real, (rel) => isExcluded(rel, this.excludedDirs, this.config().excludePatterns))) fileCount += 1
+      let hasObsidian = false
+      try { hasObsidian = readdirSync(real).includes('.obsidian') } catch { /* ignore */ }
+      return { ok: true, root: real, name: basename(real) || real, fileCount, hasObsidian }
+    } catch (error) {
+      return errOf(error)
+    }
+  }
+
+  /** 原始读取（编辑用）：完整内容 + contentHash + mtime + 换行风格 + 大纲。 */
+  async readNoteRaw(vaultId: string, relPath: string): Promise<ToolResult<{
+    vaultId: string
+    vaultName: string
+    relPath: string
+    title: string
+    content: string
+    contentHash: string
+    mtime: number
+    size: number
+    eol: 'crlf' | 'lf'
+    totalLines: number
+    outline: { level: number; text: string; anchor: string; line: number }[]
+    citation: string
+  }>> {
+    const vault = this.vaultById(vaultId)
+    if (!vault) return { ok: false, code: 'not_found', message: 'Vault 不存在' }
+    try {
+      const { abs, rel } = resolveReadPath(vault.root, relPath)
+      assertReadableFile(abs, this.config().maxFileBytes)
+      const buf = readFileSync(abs)
+      if (sniffBinary(buf)) return { ok: false, code: 'binary_file', message: '二进制文件不能作为笔记读取：' + rel }
+      const content = buf.toString('utf8')
+      const parsed = parseMarkdown(content)
+      const title = parsed.headings.find((h) => h.level === 1)?.text
+        ?? (parsed.frontmatter.title && parsed.frontmatter.title[0])
+        ?? basename(rel).replace(/\.md$/i, '')
+      return {
+        ok: true,
+        vaultId: vault.id,
+        vaultName: vault.name,
+        relPath: rel,
+        title,
+        content,
+        contentHash: sha256(content),
+        mtime: Math.floor(statSync(abs).mtimeMs),
+        size: buf.length,
+        eol: content.includes('\r\n') ? 'crlf' : 'lf',
+        totalLines: parsed.lines.length,
+        outline: parsed.headings.map((h) => ({ level: h.level, text: h.text, anchor: h.anchor, line: h.line })),
+        citation: buildCitation({ vaultName: vault.name, relPath: rel }),
+      }
+    } catch (error) {
+      return errOf(error)
+    }
+  }
+
+  /** 轻量文件状态（外部修改轮询用）：mtime + 内容哈希。 */
+  async fileState(vaultId: string, relPath: string): Promise<ToolResult<{ relPath: string; mtime: number; size: number; contentHash: string }>> {
+    const vault = this.vaultById(vaultId)
+    if (!vault) return { ok: false, code: 'not_found', message: 'Vault 不存在' }
+    try {
+      const { abs, rel } = resolveReadPath(vault.root, relPath)
+      assertReadableFile(abs, this.config().maxFileBytes)
+      const buf = readFileSync(abs)
+      return {
+        ok: true,
+        relPath: rel,
+        mtime: Math.floor(statSync(abs).mtimeMs),
+        size: buf.length,
+        contentHash: sha256(buf.toString('utf8')),
+      }
+    } catch (error) {
+      return errOf(error)
+    }
+  }
+
+  /**
+   * 手动保存整篇笔记（Phase 2）。
+   * 手动点击保存 = 显式用户行为（免审批提示）；仍要求 writeMode==='ask' 且该 Vault allowWrite。
+   * expectedHash 不匹配 → 拒绝并返回冲突（当前内容 + 当前哈希），绝不静默覆盖。
+   * 成功：备份（可选）→ 原子写 → oplog → 增量索引。
+   */
+  async saveNote(args: { vaultId: string; path: string; content: string; expectedHash: string }): Promise<ToolResult<{
+    relPath: string
+    contentHash: string
+    mtime: number
+    bytes: number
+    backupPath?: string
+  } & { currentHash?: string; currentContent?: string }>> {
+    const vault = this.vaultById(args.vaultId)
+    if (!vault) return { ok: false, code: 'not_found', message: 'Vault 不存在' }
+    const cfg = this.config()
+    if (cfg.writeMode === 'off' || !vault.allowWrite) {
+      return { ok: false, code: 'write_disabled', message: '当前为只读模式：请先在设置中切换到 AI 辅助编辑模式并授权该 Vault 写入。' }
+    }
+    if (typeof args.content !== 'string') return { ok: false, code: 'invalid_path', message: 'content 必须是字符串。' }
+    if (typeof args.expectedHash !== 'string' || !args.expectedHash) {
+      return { ok: false, code: 'invalid_path', message: '缺少 expected_hash（上次读取的 contentHash），拒绝无冲突保护保存。' }
+    }
+    try {
+      const { abs, rel } = resolveWritePath(vault.root, args.path)
+      assertReadableFile(abs, cfg.maxFileBytes)
+      const current = readFileSync(abs, 'utf8')
+      const currentHash = sha256(current)
+      if (currentHash !== args.expectedHash) {
+        return {
+          ok: false,
+          code: 'conflict',
+          message: '文件在编辑器加载后被外部修改：保存已拒绝，未覆盖任何内容。',
+          relPath: rel,
+          currentHash,
+          currentContent: current.slice(0, 200000),
+        } as never
+      }
+      let backupPath: string | undefined
+      if (cfg.backupEnabled) {
+        try {
+          backupPath = abs + '.dshbak-' + Date.now()
+          const { copyFileSync } = await import('node:fs')
+          copyFileSync(abs, backupPath)
+        } catch { backupPath = undefined }
+      }
+      const tmp = abs + '.tmp-' + process.pid + '-' + Math.random().toString(36).slice(2, 8)
+      const { writeFileSync, renameSync } = await import('node:fs')
+      writeFileSync(tmp, args.content, 'utf8')
+      renameSync(tmp, abs)
+      const oplogPath = join(dshHome(), 'storages', 'obsidian-workbench', 'ops.jsonl')
+      try {
+        mkdirSync(dirname(oplogPath), { recursive: true })
+        appendFileSync(oplogPath, JSON.stringify({ ts: Date.now(), action: 'save', path: rel, hashBefore: currentHash, hashAfter: sha256(args.content), bytes: args.content.length, backupPath: backupPath ?? null }) + '\n', 'utf8')
+      } catch { /* 日志失败不影响保存 */ }
+      this.lastSaveAt = Date.now()
+      const active = this.vaults.get(vault.id)
+      if (active?.index) {
+        void active.index.syncOne(rel, abs, cfg.maxFileBytes).catch(() => {})
+      }
+      return {
+        ok: true,
+        relPath: rel,
+        contentHash: sha256(args.content),
+        mtime: Math.floor(statSync(abs).mtimeMs),
+        bytes: args.content.length,
+        ...backupPath ? { backupPath } : {},
+      }
+    } catch (error) {
+      return errOf(error)
+    }
+  }
+
+  /** 记录一次 AI 修改（供设置面板与撤销展示）。 */
+  noteAiEdit(vaultId: string, relPath: string): void {
+    this.lastAiEditAt = Date.now()
+    this.log('ai edit applied: ' + vaultId + '/' + relPath)
   }
 
   dispose(): void {

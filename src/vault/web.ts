@@ -5,7 +5,8 @@
 import type { VaultService } from './service.js'
 import type { ContextBus } from './context-bus.js'
 import { normalizeRelPath, PathError } from './paths.js'
-import { mkdirSync, readdirSync, statSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 
@@ -165,6 +166,10 @@ export function registerWebRoutes(scope: WebScope, service: VaultService, bus: C
         const result = await service.activateVault(body.id ?? '')
         return sendJson(res, result.ok ? 200 : 400, result)
       }
+      if (body.action === 'validate') {
+        const result = await service.validateVault(body.path ?? '')
+        return sendJson(res, result.ok ? 200 : 400, result)
+      }
       return sendJson(res, 400, { ok: false, code: 'invalid_action', message: '未知 action' })
     } catch (error) {
       return sendJson(res, 400, { ok: false, code: 'bad_request', message: String((error as Error)?.message ?? error) })
@@ -189,6 +194,80 @@ export function registerWebRoutes(scope: WebScope, service: VaultService, bus: C
     if (!vault) return sendJson(res, 400, { ok: false, code: 'no_vault', message: '未配置任何 Vault。' })
     const result = await service.tree(vault.id, query.get('path') ?? '')
     return sendJson(res, result.ok ? 200 : 400, result)
+  })
+
+  // Phase 2：原始读取（编辑用）
+  route('/obsidian-workbench/note-raw', async (_req, res, query) => {
+    const vault = activeOr(query.get('vault') ?? null)
+    if (!vault) return sendJson(res, 400, { ok: false, code: 'no_vault', message: '未配置任何 Vault。' })
+    const result = await service.readNoteRaw(vault.id, query.get('path') ?? '')
+    return sendJson(res, result.ok ? 200 : 400, result)
+  })
+
+  // Phase 2：轻量文件状态（外部修改轮询）
+  route('/obsidian-workbench/file-state', async (_req, res, query) => {
+    const vault = activeOr(query.get('vault') ?? null)
+    if (!vault) return sendJson(res, 400, { ok: false, code: 'no_vault', message: '未配置任何 Vault。' })
+    const result = await service.fileState(vault.id, query.get('path') ?? '')
+    return sendJson(res, result.ok ? 200 : 400, result)
+  })
+
+  // Phase 2：手动保存整篇笔记（显式用户行为；expected_hash 冲突保护）
+  route('/obsidian-workbench/save', async (req, res) => {
+    if (req.method !== 'POST') return sendJson(res, 405, { ok: false, code: 'method', message: '仅支持 POST' })
+    try {
+      const body = JSON.parse(await readBody(req, 8 * 1024 * 1024)) as {
+        vault_id?: string
+        path?: string
+        content?: string
+        expected_hash?: string
+      }
+      const vault = activeOr(body.vault_id ?? null)
+      if (!vault) return sendJson(res, 400, { ok: false, code: 'no_vault', message: '未配置任何 Vault。' })
+      const result = await service.saveNote({
+        vaultId: vault.id,
+        path: body.path ?? '',
+        content: body.content ?? '',
+        expectedHash: body.expected_hash ?? '',
+      })
+      return sendJson(res, result.ok ? 200 : 409, result)
+    } catch (error) {
+      return sendJson(res, 400, { ok: false, code: 'bad_request', message: String((error as Error)?.message ?? error) })
+    }
+  })
+
+  // Phase 1：受控 macOS 文件夹选择对话框（仅用户点击按钮时触发，不后台扫描）
+  route('/obsidian-workbench/pick-folder', async (req, res) => {
+    if (req.method !== 'POST') return sendJson(res, 405, { ok: false, code: 'method', message: '仅支持 POST' })
+    if (process.platform !== 'darwin') {
+      return sendJson(res, 400, { ok: false, code: 'unsupported', message: '目录选择对话框当前仅支持 macOS。' })
+    }
+    const picked = spawnSync('osascript', ['-e', 'POSIX path of (choose folder with prompt "选择 Obsidian Vault 目录")'], {
+      encoding: 'utf8',
+      timeout: 300_000,
+    })
+    if (picked.status !== 0 || !picked.stdout.trim()) {
+      return sendJson(res, 400, { ok: false, code: 'cancelled', message: '未选择目录。' })
+    }
+    const path = picked.stdout.trim()
+    const result = await service.validateVault(path)
+    return sendJson(res, result.ok ? 200 : 400, result)
+  })
+
+  // Phase 5：操作日志入口（只读 tail）
+  route('/obsidian-workbench/oplog', async (_req, res, query) => {
+    const limit = Math.min(Math.max(Number(query.get('limit') ?? '20'), 1), 200)
+    const oplogPath = join(homedir(), '.dsh', 'storages', 'obsidian-workbench', 'ops.jsonl')
+    try {
+      const text = readFileSync(oplogPath, 'utf8')
+      const lines = text.split('\n').filter((l) => l.trim())
+      const tail = lines.slice(-limit).map((l) => {
+        try { return JSON.parse(l) } catch { return { raw: l } }
+      })
+      return sendJson(res, 200, { ok: true, ops: tail, path: oplogPath })
+    } catch {
+      return sendJson(res, 200, { ok: true, ops: [], path: oplogPath })
+    }
   })
 
   route('/obsidian-workbench/note', async (_req, res, query) => {
