@@ -133,10 +133,16 @@ export function Reader(): React.ReactElement {
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const headingRefs = useRef(new Map<number, HTMLElement>())
   const editorRef = useRef<HTMLTextAreaElement | null>(null)
+  const toastTimer = useRef<number | null>(null)
 
+  /** 新 toast 替换旧 toast 时取消旧清空定时器，避免旧定时器提前吞掉新提示（浏览器验收发现）。 */
   const showToast = (text: string): void => {
     setToast(text)
-    window.setTimeout(() => setToast(''), 3000)
+    if (toastTimer.current !== null) window.clearTimeout(toastTimer.current)
+    toastTimer.current = window.setTimeout(() => {
+      toastTimer.current = null
+      setToast('')
+    }, 3000)
   }
 
   const vault = (snap.state?.vaults ?? []).find((v) => v.id === openNote?.vaultId)

@@ -10,11 +10,11 @@ phase_status:
   phase_1_2: done  # Vault 连接 + Reader/Editor 双模式，commit 49b319b
   phase_3_host: done  # obsidian_propose_edit 工具 + accept/reject/undo 主机流程，commit a9cd274
   phase_3_client: done  # AI 建议前端，commit 23d11f0；Gate 1 修复已提交（见下）
-last_completed_gate: Gate 2（前半：dev-only Proposal 注入设施 + HTTP 层全链路自动验证 79/79）
-last_successful_command: npm test（79/79 PASS, exit 0）
+last_completed_gate: Gate 2（完成：dev-only 注入 + 真实 Chrome 浏览器验收 20/20）
+last_successful_command: node scripts/dev-cdp.mjs verify-proposal（20/20 PASS）+ npm test（79/79 PASS）
 last_exit_code: 0
 current_blocker: 无
-next_action: Gate 2 后半 — 3180 受管 Job 起 dev 实例 + headless Chrome CDP 浏览器验证（Diff/拒绝/接受/撤销/hash 冲突）；随后 Gate 3 最小隔离 Profile 模型链诊断
+next_action: Gate 3 — 最小隔离 Profile 模型链 A/B 诊断（A: 不加载插件发 1+1；B: 加载插件重复；进程退出时收集 exit code/signal/日志/OOM 证据）
 wip_patch: recovery/notion-ai-editor-wip.patch  # 2026-08-17 恢复会话保存，132 行
 recovery_audit:
   branch: feature/notion-ai-editor
@@ -36,7 +36,7 @@ production_profile_untouched: PARTIAL
 - 复用已完成的索引/路径安全/引用/上下文总线/原子写/备份/冲突检测/Proposal 主机流程，不重写。
 - case-document-intake skill 已加载：本任务为软件开发，非案件任务且无资料包路径 → prepare_case_bundle 不适用（已评估，跳过）。
 
-## Gate 2（前半已完成：注入设施 + 自动验证）
+## Gate 2（已完成：注入设施 + 真实浏览器验收 20/20）
 
 - 新增 src/vault/dev-inject.ts：devInjectionEnabled() 门控 —— 显式开关 DSH_OBSIDIAN_DEV_INJECT=1|true|yes
   即使生产也开；否则仅 NODE_ENV 明确且非 production 时开；NODE_ENV 未设置默认关。
@@ -46,8 +46,17 @@ production_profile_untouched: PARTIAL
 - test/dev-inject.test.mjs（3 测试，HTTP 层伪注册表 + 真实 VaultService）：
   门控组合 / 注入→列表→拒绝(磁盘不变)→再注入→接受(文件变化)→撤销(恢复)→hash 冲突拒绝接受→
   关闸 404。全部 79/79 PASS。
-- 浏览器 DOM 验收（真实 Chrome）尚未执行：待 3180 dev 实例（受管 Job）就绪后进行。
-- commit: feat(dev): gated proposal injection for model-independent Proposal UI verification
+- 真实浏览器验收（headless Chrome CDP + 受管 Job 3180 实例，session-0b36298f…）：
+  20/20 PASS，证据 recovery/browser-evidence/verify-proposal.json + 01~05 截图。
+  覆盖：Diff 显示（删除行+新增行）/ 拒绝后磁盘不变 / 接受后同一 Markdown 文件变化 /
+  撤销后恢复 / expectedHash 不匹配 → 接受被拒（冲突提示）+ 磁盘不变。
+- 浏览器验收发现并修复真实缺陷：Reader showToast 新旧定时器未互斥，旧 toast 的 3s 清空
+  定时器会提前吞掉“应用冲突”提示 → 增加 toastTimer ref + clearTimeout。
+- 验收设施保留为受控测试设施：scripts/dev-cdp.mjs（dev-only，不进 lib 产物、不随包发布；
+  生产未设开关时注入端点 404）。
+- 开发服务启动方式：受管后台 Job（bash 系列，DSH_HOME=~/.dsh-obsidian-dev + DSH_OBSIDIAN_DEV_INJECT=1，
+  3180）；未使用 nohup/detached。
+- commit: feat(dev): gated proposal injection… + fix(ui): toast timer + dev-cdp 浏览器验证脚本
 
 ## Gate 1（本轮已完成）
 
