@@ -958,11 +958,12 @@ export class VaultService {
     }
   }
 
-  listProposals(sessionId: string, path?: string): { proposalId: string; sessionId: string; vaultId: string; path: string; selectionStart?: number; selectionEnd?: number; oldText: string; newText: string; reason: string; expectedHash: string; createdAt: number; status: string }[] {
+  listProposals(sessionId: string, path?: string, vaultId?: string): { proposalId: string; sessionId: string; vaultId: string; path: string; selectionStart?: number; selectionEnd?: number; oldText: string; newText: string; reason: string; expectedHash: string; createdAt: number; status: string }[] {
     const out: ReturnType<VaultService['listProposals']> = []
     for (const p of this.proposals.values()) {
       if (p.sessionId !== sessionId) continue
       if (path && p.path !== path) continue
+      if (vaultId && p.vaultId !== vaultId) continue
       if (p.status !== 'pending') continue
       out.push(p)
     }

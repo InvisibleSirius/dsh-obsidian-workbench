@@ -28,6 +28,22 @@ export interface ContextEntryView {
   addedAt: number
 }
 
+export interface AiActionRequest {
+  /** 操作类型：改写/精简/扩写/学术化/解释/提取要点/补充论证/检查逻辑/自定义 */
+  operation: string
+  /** 选中的原文（必须与编辑器选区逐字一致） */
+  selectionText: string
+  /** 选区所在笔记相对路径 */
+  path: string
+  /** 选区起始行（1-based，估算） */
+  startLine: number
+  /** 自定义指令（仅 operation==='custom' 时非空） */
+  customInstruction?: string
+  /** 笔记当前 contentHash（接受时冲突校验） */
+  expectedHash: string
+  label: string
+}
+
 export interface WorkbenchSnapshot {
   state: WorkbenchState | null
   stateError: string
@@ -44,6 +60,8 @@ export interface WorkbenchSnapshot {
   selectionText: string
   pendingAsk: { question: string; withSelection: boolean } | null
   pendingContextAdd: { items: { path: string; heading?: string; startLine?: number; endLine?: number; selectionText?: string }[]; label: string } | null
+  pendingAiAction: AiActionRequest | null
+  activeSessionId: string
   version: number
 }
 
@@ -65,6 +83,8 @@ let snapshot: WorkbenchSnapshot = {
   selectionText: '',
   pendingAsk: null,
   pendingContextAdd: null,
+  pendingAiAction: null,
+  activeSessionId: '',
   version: 0,
 }
 
@@ -77,6 +97,13 @@ function emit(): void {
 
 export function getSnapshot(): WorkbenchSnapshot {
   return snapshot
+}
+
+/** 当前活动会话（InputButton 消费 pendingAsk 时记录；Reader 用它轮询 AI 建议）。 */
+export function setActiveSessionId(sessionId: string): void {
+  if (!sessionId || snapshot.activeSessionId === sessionId) return
+  snapshot = { ...snapshot, activeSessionId: sessionId }
+  emit()
 }
 
 export function subscribe(listener: () => void): () => void {
@@ -153,6 +180,19 @@ export function takePendingContextAdd(): { items: { path: string; heading?: stri
   if (add) snapshot = { ...snapshot, pendingContextAdd: null }
   emit()
   return add
+}
+
+/** root scope 组件请求“AI 编辑操作”：由 session scope 组件消费并填入明确指令（绝不直接写文件）。 */
+export function setPendingAiAction(action: AiActionRequest): void {
+  snapshot = { ...snapshot, pendingAiAction: action }
+  emit()
+}
+
+export function takePendingAiAction(): AiActionRequest | null {
+  const action = snapshot.pendingAiAction
+  if (action) snapshot = { ...snapshot, pendingAiAction: null }
+  emit()
+  return action
 }
 
 export async function activateVault(id: string): Promise<void> {

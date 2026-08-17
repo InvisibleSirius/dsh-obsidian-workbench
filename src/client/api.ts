@@ -115,6 +115,47 @@ export function oplogUrl(limit: number): string {
   return '/obsidian-workbench/oplog' + enc({ limit: String(limit) })
 }
 
+export interface ProposalView {
+  proposalId: string
+  sessionId: string
+  vaultId: string
+  path: string
+  selectionStart?: number
+  selectionEnd?: number
+  oldText: string
+  newText: string
+  reason: string
+  expectedHash: string
+  createdAt: number
+  status: string
+}
+
+export function proposalsUrl(session: string, path?: string, vaultId?: string): string {
+  return '/obsidian-workbench/proposals' + enc({ session, path: path ?? '', vault: vaultId ?? '' })
+}
+
+export async function acceptProposal(proposalId: string, session: string): Promise<any> {
+  return apiPost('/obsidian-workbench/proposals' + enc({ session }), { action: 'accept', proposal_id: proposalId })
+}
+
+export async function rejectProposal(proposalId: string, session: string): Promise<any> {
+  return apiPost('/obsidian-workbench/proposals' + enc({ session }), { action: 'reject', proposal_id: proposalId })
+}
+
+export function undoAiUrl(session: string): string {
+  return '/obsidian-workbench/undo-ai' + enc({ session })
+}
+
+export async function undoLastAiEdit(session: string): Promise<any> {
+  return apiPost(undoAiUrl(session), {})
+}
+
+export interface UndoState {
+  available: boolean
+  path?: string
+  appliedAt?: number
+}
+
 export function attachmentUrl(vaultId: string, path: string): string {
   return '/obsidian-workbench/attachment' + enc({ vault: vaultId, path })
 }

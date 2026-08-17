@@ -245,7 +245,8 @@ export function registerWebRoutes(scope: WebScope, service: VaultService, bus: C
     const session = query.get('session') ?? ''
     if (req.method === 'GET') {
       const path = query.get('path') ?? undefined
-      return sendJson(res, 200, { ok: true, proposals: service.listProposals(session, path) })
+      const vaultId = query.get('vault') ?? undefined
+      return sendJson(res, 200, { ok: true, proposals: service.listProposals(session, path, vaultId) })
     }
     if (req.method === 'POST') {
       try {

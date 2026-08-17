@@ -1,15 +1,19 @@
 /**
- * Reader/Editor 双模式（Phase 2）。
+ * Reader/Editor 双模式（Phase 2 + Phase 3）。
  * 阅读模式：安全 mdrender 元素树 + TOC + 反链 + wikilink 跳转 + 在 Obsidian 打开。
  * 编辑模式：受控 textarea（原生撤销/重做）、未保存状态、EOL 保留、
  * 外部修改检测（file-state 轮询 4s）、hash 冲突保存保护（拒绝覆盖 + 明示覆盖）。
+ * Phase 3：编辑模式选区追踪 → AI 操作菜单（询问/改写/精简/扩写/学术化/解释/
+ * 提取要点/补充论证/检查逻辑/自定义指令，只填指令绝不直接写文件）；
+ * 按 session+vaultId+path 轮询待处理 Proposal，渲染原文/建议文本/Diff，
+ * 接受（Host 再次 expectedHash 校验）/拒绝/重新生成/一次撤销。
  * 手动保存 = 显式用户行为（Host 侧免审批，但仍受 writeMode/allowWrite 门）。
  */
 import React, { useEffect, useRef, useState } from 'react'
 import { useSyncExternalStore } from 'react'
-import { apiGet, noteRawUrl, fileStateUrl, saveNote, fetchAttachment, enc } from '../api.js'
-import type { NoteRawData } from '../api.js'
-import { getSnapshot, subscribe, toggleRight, readerBack, readerForward, setSelectionText, setPendingAsk, setPendingContextAdd, openNoteInReader, compareWithPrevious } from '../store.js'
+import { apiGet, noteRawUrl, fileStateUrl, saveNote, fetchAttachment, enc, proposalsUrl, acceptProposal, rejectProposal, undoLastAiEdit, undoAiUrl } from '../api.js'
+import type { NoteRawData, ProposalView, UndoState } from '../api.js'
+import { getSnapshot, subscribe, toggleRight, readerBack, readerForward, setSelectionText, setPendingAsk, setPendingContextAdd, setPendingAiAction, openNoteInReader, compareWithPrevious } from '../store.js'
 import { renderMarkdownLines } from '../../shared/mdrender.js'
 import type { MdNode } from '../../shared/mdrender.js'
 
@@ -22,12 +26,36 @@ interface BacklinkView {
   citation: string
 }
 
+interface DiffLine {
+  kind: 'same' | 'del' | 'add'
+  text: string
+}
+
+/** AI 操作菜单（编辑模式选区）。 */
+const AI_OPERATIONS = ['询问', '改写', '精简', '扩写', '学术化', '解释', '提取要点', '补充论证', '检查逻辑', '自定义指令']
+
 function normalizeDraft(content: string): string {
   return content.replace(/\r\n/g, '\n')
 }
 
 function restoreEol(normalized: string, eol: 'crlf' | 'lf'): string {
   return eol === 'crlf' ? normalized.split('\n').join('\r\n') : normalized
+}
+
+/** 轻量三段式行 Diff：公共前缀 + 删除行 + 新增行 + 公共后缀。 */
+function computeDiff(oldText: string, newText: string): DiffLine[] {
+  const a = oldText.split('\n')
+  const b = newText.split('\n')
+  let prefix = 0
+  while (prefix < a.length && prefix < b.length && a[prefix] === b[prefix]) prefix += 1
+  let suffix = 0
+  while (suffix < a.length - prefix && suffix < b.length - prefix && a[a.length - 1 - suffix] === b[b.length - 1 - suffix]) suffix += 1
+  const out: DiffLine[] = []
+  for (let i = 0; i < prefix; i += 1) out.push({ kind: 'same', text: a[i] })
+  for (let i = prefix; i < a.length - suffix; i += 1) out.push({ kind: 'del', text: a[i] })
+  for (let i = prefix; i < b.length - suffix; i += 1) out.push({ kind: 'add', text: b[i] })
+  for (let i = a.length - suffix; i < a.length; i += 1) out.push({ kind: 'same', text: a[i] })
+  return out
 }
 
 function treeToReact(nodes: MdNode[], opts: { onWikilink(target: string): void; onImage(src: string): void; headingRefs: Map<number, HTMLElement> }): React.ReactNode[] {
@@ -93,6 +121,13 @@ export function Reader(): React.ReactElement {
   const [images, setImages] = useState<Record<string, string>>({})
   const [backlinks, setBacklinks] = useState<BacklinkView[]>([])
   const [toast, setToast] = useState('')
+  // Phase 3：编辑模式选区与 AI 建议
+  const [selStart, setSelStart] = useState(0)
+  const [selEnd, setSelEnd] = useState(0)
+  const [customOp, setCustomOp] = useState('')
+  const [proposals, setProposals] = useState<ProposalView[]>([])
+  const [undoState, setUndoState] = useState<UndoState>({ available: false })
+  const [acceptingId, setAcceptingId] = useState('')
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const headingRefs = useRef(new Map<number, HTMLElement>())
   const editorRef = useRef<HTMLTextAreaElement | null>(null)
@@ -104,6 +139,7 @@ export function Reader(): React.ReactElement {
 
   const vault = (snap.state?.vaults ?? []).find((v) => v.id === openNote?.vaultId)
   const canEdit = !!openNote && !!raw && (snap.state?.writeMode ?? 'off') === 'ask' && vault?.allowWrite === true && /\.md$/i.test(openNote.relPath)
+  const hasSelection = selEnd > selStart && selEnd <= draft.length
 
   useEffect(() => {
     if (!openNote) return
@@ -116,6 +152,9 @@ export function Reader(): React.ReactElement {
     setDraft('')
     setRaw(null)
     setBacklinks([])
+    setProposals([])
+    setSelStart(0)
+    setSelEnd(0)
     headingRefs.current = new Map()
     void apiGet(noteRawUrl(openNote.vaultId, openNote.relPath)).then((d) => {
       setLoading(false)
@@ -164,6 +203,44 @@ export function Reader(): React.ReactElement {
     }, 4000)
     return () => window.clearInterval(timer)
   }, [raw?.vaultId, raw?.relPath, raw?.contentHash, mode])
+
+  // Phase 3：按 session + vaultId + path 轮询待处理 Proposal（2s）
+  useEffect(() => {
+    if (!snap.activeSessionId || !openNote || !raw) return
+    let cancelled = false
+    const tick = (): void => {
+      void apiGet(proposalsUrl(snap.activeSessionId, raw.relPath, raw.vaultId)).then((d) => {
+        if (cancelled) return
+        if (d && d.ok && Array.isArray(d.proposals)) setProposals(d.proposals as ProposalView[])
+      }).catch(() => {})
+    }
+    tick()
+    const timer = window.setInterval(tick, 2000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [snap.activeSessionId, openNote?.vaultId, openNote?.relPath, raw?.contentHash])
+
+  // Phase 3：撤销可用状态轮询（3s）
+  useEffect(() => {
+    if (!snap.activeSessionId) return
+    let cancelled = false
+    const tick = (): void => {
+      void apiGet(undoAiUrl(snap.activeSessionId)).then((d) => {
+        if (cancelled) return
+        if (d && typeof d.available === 'boolean') {
+          setUndoState({ available: d.available, path: d.path, appliedAt: d.appliedAt })
+        }
+      }).catch(() => {})
+    }
+    tick()
+    const timer = window.setInterval(tick, 3000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [snap.activeSessionId, raw?.contentHash])
 
   const reloadFromDisk = (acceptExternal: boolean): void => {
     if (!raw) return
@@ -343,6 +420,168 @@ export function Reader(): React.ReactElement {
     try { document.execCommand('redo') } catch { /* 浏览器不支持时静默 */ }
   }
 
+  // ── Phase 3：编辑模式选区与 AI 操作 ──
+
+  const selectionLine = (): number => draft.slice(0, selStart).split('\n').length
+  const selectedText = (): string => draft.slice(selStart, selEnd)
+
+  const onEditorSelect = (e: { target: { selectionStart: number; selectionEnd: number; value?: string } }): void => {
+    setSelStart(e.target.selectionStart)
+    setSelEnd(e.target.selectionEnd)
+  }
+
+  /** 询问选中文本（编辑模式，用 textarea 选区）。 */
+  const askSelection = (): void => {
+    const text = selectedText().trim()
+    if (!text || !raw) {
+      showToast('未选中文本：先选中一段文字。')
+      return
+    }
+    const line = selectionLine()
+    setSelectionText(text)
+    setPendingContextAdd({ items: [{ path: raw.relPath, selectionText: text, startLine: line }], label: raw.relPath + '（选中文本）' })
+    setPendingAsk({
+      question: '请分析我在笔记「' + raw.title + '」中选中的这段文字（选中文本已加入上下文，见上方 chips，来源 ' + raw.relPath + ' 第 ' + line + ' 行附近）并回答我的问题：',
+      withSelection: true,
+    })
+    showToast('已准备“询问选中文本”：选中文本已加入上下文，请在输入框补充问题后发送。')
+  }
+
+  /** AI 操作：只填明确指令（InputButton 写入输入框），绝不直接写文件。 */
+  const runAiOperation = (operation: string): void => {
+    if (!raw) return
+    const text = selectedText()
+    if (!text.trim()) {
+      showToast('未选中文本：先选中一段文字。')
+      return
+    }
+    if (dirty) {
+      showToast('有未保存修改：请先保存或取消修改，再执行 AI 操作。')
+      return
+    }
+    const line = selectionLine()
+    setSelectionText(text)
+    setPendingAiAction({
+      operation,
+      selectionText: text,
+      path: raw.relPath,
+      startLine: line,
+      expectedHash: raw.contentHash,
+      label: raw.relPath + '（' + operation + '）',
+    })
+    showToast('已生成「' + operation + '」指令：发送消息后模型将提交修改建议，确认后才写入。')
+  }
+
+  /** 自定义指令：菜单内输入框确认后走同一通道。 */
+  const runCustom = (): void => {
+    const instruction = customOp.trim()
+    if (!instruction) {
+      showToast('请输入自定义指令。')
+      return
+    }
+    if (!raw) return
+    const text = selectedText()
+    if (!text.trim()) {
+      showToast('未选中文本：先选中一段文字。')
+      return
+    }
+    if (dirty) {
+      showToast('有未保存修改：请先保存或取消修改，再执行 AI 操作。')
+      return
+    }
+    const line = selectionLine()
+    setSelectionText(text)
+    setPendingAiAction({
+      operation: '自定义',
+      selectionText: text,
+      path: raw.relPath,
+      startLine: line,
+      customInstruction: instruction,
+      expectedHash: raw.contentHash,
+      label: raw.relPath + '（自定义指令）',
+    })
+    setCustomOp('')
+    showToast('已生成自定义指令：发送消息后模型将提交修改建议，确认后才写入。')
+  }
+
+  /** 接受建议（Host 再次校验 expectedHash；冲突/不唯一/未找到一律拒绝，绝不覆盖）。 */
+  const doAccept = (p: ProposalView): void => {
+    if (dirty) {
+      showToast('有未保存修改：请先保存或取消修改，再接受 AI 建议。')
+      return
+    }
+    setAcceptingId(p.proposalId)
+    void acceptProposal(p.proposalId, snap.activeSessionId).then((res) => {
+      setAcceptingId('')
+      if (res && res.ok) {
+        showToast('已应用 AI 修改' + (res.backupPath ? '（已生成备份）' : ''))
+        setProposals((prev) => prev.filter((x) => x.proposalId !== p.proposalId))
+        reloadFromDisk(false)
+      } else if (res && res.code === 'conflict') {
+        setExternal(true)
+        showToast('应用冲突：文件在建议生成期间被外部修改，已拒绝应用，未覆盖任何内容。')
+      } else {
+        showToast('应用失败：' + ((res && (res.message || res.code)) || '未知错误'))
+      }
+    }).catch((e) => {
+      setAcceptingId('')
+      showToast(String((e as Error)?.message ?? e))
+    })
+  }
+
+  const doReject = (p: ProposalView): void => {
+    void rejectProposal(p.proposalId, snap.activeSessionId).then((res) => {
+      if (res && res.ok) {
+        setProposals((prev) => prev.filter((x) => x.proposalId !== p.proposalId))
+        showToast('已拒绝 AI 建议，磁盘内容未变。')
+      } else {
+        showToast('拒绝失败：' + ((res && res.message) || '未知错误'))
+      }
+    }).catch((e) => showToast(String((e as Error)?.message ?? e)))
+  }
+
+  /** 重新生成：拒绝当前建议并重新发起同一操作的指令。 */
+  const doRegenerate = (p: ProposalView): void => {
+    if (dirty) {
+      showToast('有未保存修改：请先保存或取消修改，再重新生成。')
+      return
+    }
+    void rejectProposal(p.proposalId, snap.activeSessionId).then(() => {
+      setProposals((prev) => prev.filter((x) => x.proposalId !== p.proposalId))
+      let line = 1
+      if (raw) {
+        const idx = raw.content.indexOf(p.oldText)
+        if (idx >= 0) line = raw.content.slice(0, idx).split('\n').length
+      }
+      setSelectionText(p.oldText)
+      setPendingAiAction({
+        operation: p.reason || '改写',
+        selectionText: p.oldText,
+        path: p.path,
+        startLine: line,
+        expectedHash: p.expectedHash,
+        label: p.path + '（重新生成：' + (p.reason || '改写') + '）',
+      })
+      showToast('已重新生成「' + (p.reason || '改写') + '」指令，请发送消息。')
+    }).catch((e) => showToast(String((e as Error)?.message ?? e)))
+  }
+
+  /** 一次撤销（Host 校验文件未被再次改动，否则拒绝）。 */
+  const doUndoAi = (): void => {
+    if (dirty) {
+      showToast('有未保存修改：请先保存或取消修改，再撤销 AI 修改。')
+      return
+    }
+    void undoLastAiEdit(snap.activeSessionId).then((res) => {
+      if (res && res.ok) {
+        showToast('已撤销 AI 修改，恢复修改前内容。')
+        reloadFromDisk(false)
+      } else {
+        showToast('撤销失败：' + ((res && (res.message || res.code)) || '未知错误'))
+      }
+    }).catch((e) => showToast(String((e as Error)?.message ?? e)))
+  }
+
   if (!snap.rightOpen) return React.createElement('div')
   if (!openNote) {
     return React.createElement('div', { className: 'obw-reader' },
@@ -378,6 +617,12 @@ export function Reader(): React.ReactElement {
       React.createElement('button', { className: 'obw-btn', disabled: !dirty, title: '放弃未保存修改，恢复磁盘内容', onClick: () => reloadFromDisk(true) }, '取消修改'),
       React.createElement('button', { className: 'obw-btn', title: '撤销（原生编辑历史）', onClick: doUndo }, '撤销'),
       React.createElement('button', { className: 'obw-btn', title: '重做（原生编辑历史）', onClick: doRedo }, '重做'),
+      React.createElement('button', {
+        className: 'obw-btn',
+        disabled: !undoState.available,
+        title: undoState.available ? '撤销最近一次 AI 修改（仅一次）：' + (undoState.path || '') : '没有可撤销的 AI 修改',
+        onClick: doUndoAi,
+      }, '撤销 AI'),
       dirty && React.createElement('span', { className: 'obw-dirty-tag' }, '未保存'),
     ),
     mode === 'edit' && external && React.createElement('div', { className: 'obw-banner-warn' },
@@ -394,6 +639,63 @@ export function Reader(): React.ReactElement {
       ),
       React.createElement('pre', { className: 'obw-conflict-pre' }, conflict.currentContent.slice(0, 4000)),
     ),
+    // Phase 3：AI 操作菜单（编辑模式 + 选区非空）
+    mode === 'edit' && hasSelection && React.createElement('div', { className: 'obw-ai-menu' },
+      React.createElement('div', { className: 'obw-ai-menu-title' }, 'AI 操作（' + selectedText().length + ' 字符）'),
+      React.createElement('div', { className: 'obw-ai-menu-actions' },
+        AI_OPERATIONS.map((op) => op === '自定义指令'
+          ? React.createElement('span', { key: op, className: 'obw-ai-custom' },
+            React.createElement('input', {
+              className: 'obw-input obw-ai-custom-input',
+              value: customOp,
+              placeholder: '自定义指令…',
+              onChange: (e: { target: { value: string } }) => setCustomOp(e.target.value),
+            }),
+            React.createElement('button', { className: 'obw-btn', onClick: runCustom }, '执行'))
+          : React.createElement('button', {
+            key: op,
+            className: 'obw-btn obw-ai-btn',
+            onClick: () => op === '询问' ? askSelection() : runAiOperation(op),
+          }, op)),
+      ),
+      dirty && React.createElement('div', { className: 'obw-ai-warn' }, '⚠ 有未保存修改：AI 操作将拒绝执行，请先保存或取消修改。'),
+    ),
+    // Phase 3：待处理 AI 建议（原文 + 建议文本 + Diff + 接受/拒绝/重新生成）
+    mode === 'edit' && proposals.length > 0 && React.createElement('div', { className: 'obw-proposals' },
+      proposals.map((p) => React.createElement('div', { key: p.proposalId, className: 'obw-proposal' },
+        React.createElement('div', { className: 'obw-proposal-head' },
+          React.createElement('span', { className: 'obw-proposal-reason' }, '🤖 AI 修改建议 · ' + (p.reason || '修改')),
+          React.createElement('span', { className: 'obw-muted' }, new Date(p.createdAt).toLocaleTimeString()),
+        ),
+        React.createElement('div', { className: 'obw-proposal-block' },
+          React.createElement('div', { className: 'obw-proposal-label' }, '原文'),
+          React.createElement('pre', { className: 'obw-proposal-pre obw-proposal-old' }, p.oldText.slice(0, 4000)),
+        ),
+        React.createElement('div', { className: 'obw-proposal-block' },
+          React.createElement('div', { className: 'obw-proposal-label' }, '建议文本'),
+          React.createElement('pre', { className: 'obw-proposal-pre obw-proposal-new' }, p.newText.slice(0, 4000)),
+        ),
+        React.createElement('div', { className: 'obw-proposal-block' },
+          React.createElement('div', { className: 'obw-proposal-label' }, 'Diff'),
+          React.createElement('div', { className: 'obw-diff' },
+            computeDiff(p.oldText, p.newText).slice(0, 200).map((line, i) => React.createElement('div', {
+              key: i,
+              className: 'obw-diff-line obw-diff-' + line.kind,
+            }, (line.kind === 'del' ? '− ' : line.kind === 'add' ? '+ ' : '  ') + (line.text || ' '))),
+          ),
+        ),
+        React.createElement('div', { className: 'obw-proposal-actions' },
+          React.createElement('button', {
+            className: 'obw-btn',
+            disabled: acceptingId === p.proposalId,
+            title: '接受：Host 将再次校验 expectedHash 后原子写盘',
+            onClick: () => doAccept(p),
+          }, acceptingId === p.proposalId ? '应用中…' : '接受'),
+          React.createElement('button', { className: 'obw-btn', title: '拒绝：磁盘不变', onClick: () => doReject(p) }, '拒绝'),
+          React.createElement('button', { className: 'obw-btn', title: '拒绝并重新生成同一操作指令', onClick: () => doRegenerate(p) }, '重新生成'),
+        ),
+      )),
+    ),
     mode === 'edit' && React.createElement('textarea', {
       className: 'obw-editor',
       ref: editorRef,
@@ -405,6 +707,9 @@ export function Reader(): React.ReactElement {
         setDraft(e.target.value)
         setDirty(true)
       },
+      onSelect: onEditorSelect,
+      onKeyUp: (e: { target: { selectionStart: number; selectionEnd: number } }) => onEditorSelect(e),
+      onMouseUp: (e: { target: { selectionStart: number; selectionEnd: number } }) => onEditorSelect(e),
     }),
     mode === 'view' && raw && raw.outline.length > 0 && React.createElement('div', { className: 'obw-toc' },
       raw.outline.map((h, i) => React.createElement('span', {
