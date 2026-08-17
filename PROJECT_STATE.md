@@ -9,12 +9,12 @@ current_phase: Phase 3 Client UI（AI 建议前端：选区动作、Diff、接�
 phase_status:
   phase_1_2: done  # Vault 连接 + Reader/Editor 双模式，commit 49b319b
   phase_3_host: done  # obsidian_propose_edit 工具 + accept/reject/undo 主机流程，commit a9cd274
-  phase_3_client: in_progress  # 未提交 WIP（api.ts/store.ts/InputButton.tsx/Reader.tsx）
-last_completed_gate: v1.0.0-rc.0 发布验收（基线）
-last_successful_command: npm run lint（恢复审计，exit 0）
+  phase_3_client: done  # AI 建议前端，commit 23d11f0；Gate 1 修复已提交（见下）
+last_completed_gate: Gate 1（恢复+代码修正：ask 动作自动附带上下文 + queuedAskWithContext 单槽命令）
+last_successful_command: npm test（76/76 PASS, exit 0）
 last_exit_code: 0
 current_blocker: 无
-next_action: 完成 Phase 3 Client UI → 隔离 DSH_HOME 开发环境（3180, fixtures/vault-editor）→ 浏览器验收 → sentinel 模型验证 → RC commit
+next_action: Gate 2 — 仅开发环境可用的 Proposal 注入方法 + 浏览器验证 Diff/拒绝/接受/撤销/hash 冲突（不依赖真实模型）
 wip_patch: recovery/notion-ai-editor-wip.patch  # 2026-08-17 恢复会话保存，132 行
 recovery_audit:
   branch: feature/notion-ai-editor
@@ -35,6 +35,19 @@ production_profile_untouched: PARTIAL
 - 开发用 fixtures/vault 或用户复制的测试 Vault；只有需用户选定真实 Vault 时才暂停一次。
 - 复用已完成的索引/路径安全/引用/上下文总线/原子写/备份/冲突检测/Proposal 主机流程，不重写。
 - case-document-intake skill 已加载：本任务为软件开发，非案件任务且无资料包路径 → prepare_case_bundle 不适用（已评估，跳过）。
+
+## Gate 1（本轮已完成）
+
+- 未提交改动已保存：recovery/fixture-browser-residue-20260817-130255.patch（浏览器测试污染 fixture 的 4 行 +
+  2 个 .dshbak 备份文件均移入 recovery/，fixtures/vault-editor/合同法笔记.md 已还原）。
+- 修复：askNote/askHeading/askSelection/比较两篇 统一走 `queuedAskWithContext`（AskWithContextRequest
+  单槽原子入队/出库，各一次 emit）；askNote 同操作附整篇笔记上下文，askHeading 附标题覆盖范围
+  （heading+startLine+endLine，按滚动/选区定位当前标题，回退第一个标题），不再要求先手动“加入上下文”；
+  InputButton 先注入上下文成功后再填提问（question 为空=只加不填）。旧 pendingAsk/pendingContextAdd
+  双槽已删除。
+- 新增：src/client/ask-command.ts（纯函数命令构造）+ test/ask-context.test.mjs（8 个测试）。
+- 验证：typecheck 0 / build 0 / lint 0（25 文件）/ npm test 0（76/76 PASS）。
+- commit: fix(context): attach note and heading content to ask actions
 
 ## 关键既有资产（复用）
 

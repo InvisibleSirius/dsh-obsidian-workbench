@@ -1,12 +1,13 @@
 /**
  * InputButton：conversation.input.left 小按钮（session scope）。
- * 打开/关闭左侧导航；消费 root scope 的 pendingAsk / pendingContextAdd / pendingAiAction
+ * 打开/关闭左侧导航；消费 root scope 的统一命令
+ * pendingAskWithContext（提问 + 上下文同一条命令）/ pendingAiAction
  * （持有 sessionId 与 inputActions）。
  * AI 操作只填充明确指令并触发模型调用 obsidian_propose_edit，绝不直接写文件。
  */
 import React, { useEffect } from 'react'
 import { useSyncExternalStore } from 'react'
-import { getSnapshot, subscribe, toggleLeft, takePendingAsk, takePendingContextAdd, takePendingAiAction, addContext, refreshContext, setActiveSessionId } from '../store.js'
+import { getSnapshot, subscribe, toggleLeft, takeAskWithContext, takePendingAiAction, addContext, refreshContext, setActiveSessionId } from '../store.js'
 import type { AiActionRequest } from '../store.js'
 
 interface Props {
@@ -45,22 +46,22 @@ export function InputButton(props: Props): React.ReactElement {
 
   useEffect(() => {
     const timer = window.setInterval(() => {
-      // 消费 root scope 请求（Reader 发起）
-      const ask = takePendingAsk()
-      if (ask && props.inputActions) {
-        if (props.sessionId) setActiveSessionId(props.sessionId)
-        let question = ask.question
-        if (ask.withSelection && snap.selectionText) {
-          question = ask.question + '\n\n（选中文本已作为上下文加入，见上方 chips）'
-        }
-        props.inputActions.setDraft(question)
-      }
-      const add = takePendingContextAdd()
-      if (add && props.sessionId) {
+      // 消费 root scope 统一命令（Reader 发起）：先注入上下文，成功后再填提问，
+      // 单槽原子出队 —— 不存在“提问已填充但上下文尚未注入”的竞态。
+      const ask = takeAskWithContext()
+      if (ask && props.sessionId) {
         setActiveSessionId(props.sessionId)
-        void addContext(props.sessionId, add.items, snap.state?.activeVaultId ?? '').then((res) => {
+        void addContext(props.sessionId, ask.contextItems, snap.state?.activeVaultId ?? '').then((res) => {
           if (!res.ok) {
             console.warn('[obsidian-workbench] 加入上下文失败：' + (res.message ?? ''))
+          }
+          // question 为空 = 只加入上下文（如“加入上下文”按钮），不填输入框。
+          if (ask.question && props.inputActions) {
+            let question = ask.question
+            if (ask.withSelection && snap.selectionText) {
+              question = ask.question + '\n\n（选中文本已作为上下文加入，见上方 chips）'
+            }
+            props.inputActions.setDraft(question)
           }
         })
       }

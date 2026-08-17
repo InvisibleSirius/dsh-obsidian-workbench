@@ -13,7 +13,9 @@ import React, { useEffect, useRef, useState } from 'react'
 import { useSyncExternalStore } from 'react'
 import { apiGet, noteRawUrl, fileStateUrl, saveNote, fetchAttachment, enc, proposalsUrl, acceptProposal, rejectProposal, undoLastAiEdit, undoAiUrl } from '../api.js'
 import type { NoteRawData, ProposalView, UndoState } from '../api.js'
-import { getSnapshot, subscribe, toggleRight, readerBack, readerForward, setSelectionText, setPendingAsk, setPendingContextAdd, setPendingAiAction, openNoteInReader, compareWithPrevious } from '../store.js'
+import { getSnapshot, subscribe, toggleRight, readerBack, readerForward, setSelectionText, queueAskWithContext, setPendingAiAction, openNoteInReader, compareWithPrevious } from '../store.js'
+import { buildAskNoteCommand, buildAskHeadingCommand, buildAskSelectionCommand, headingRanges, headingRangeForLine } from '../ask-command.js'
+import type { HeadingRange } from '../ask-command.js'
 import { renderMarkdownLines } from '../../shared/mdrender.js'
 import type { MdNode } from '../../shared/mdrender.js'
 
@@ -306,18 +308,26 @@ export function Reader(): React.ReactElement {
     })
   }
 
-  const headingFromSelection = (): string | undefined => {
+  /** 定位“当前标题”：优先按滚动位置估算视口中心行，其次按视图选区，最后回退第一个标题。 */
+  const currentHeadingRange = (): HeadingRange | undefined => {
     if (!raw) return undefined
-    const lines = raw.content.split('\n')
-    let current: string | undefined
-    let count = 0
-    for (const line of lines) {
-      count += 1
-      const m = line.match(/^(#{1,6})\s+(.*)$/)
-      if (m && count <= Math.max(1, Math.round(lines.length / 2))) current = m[2].trim()
-      if (count > Math.round(lines.length / 2)) break
+    const total = raw.totalLines > 0 ? raw.totalLines : raw.content.split('\n').length
+    const ranges = headingRanges(raw.outline, total)
+    if (!ranges.length) return undefined
+    let line = 0
+    const scroller = scrollRef.current
+    if (scroller && scroller.scrollHeight > scroller.clientHeight) {
+      const ratio = scroller.scrollTop / (scroller.scrollHeight - scroller.clientHeight)
+      line = Math.max(1, Math.round(ratio * total))
+    } else {
+      const selection = window.getSelection()
+      const selected = selection ? selection.toString() : ''
+      if (selected) {
+        const idx = raw.content.indexOf(selected)
+        if (idx >= 0) line = raw.content.slice(0, idx).split('\n').length
+      }
     }
-    return current
+    return headingRangeForLine(raw.outline, total, line)
   }
 
   const onSelectText = (): void => {
@@ -335,33 +345,38 @@ export function Reader(): React.ReactElement {
       line = before.split('\n').length
     }
     setSelectionText(selected)
-    setPendingContextAdd({
-      items: [{ path: raw.relPath, selectionText: selected, startLine: line }],
-      label: raw.relPath + '（选中文本）',
-    })
-    setPendingAsk({
-      question: '请分析我在笔记「' + raw.title + '」中选中的这段文字（选中文本已加入上下文，见上方 chips，来源 ' + raw.relPath + ' 第 ' + line + ' 行附近）并回答我的问题：',
-      withSelection: true,
-    })
+    queueAskWithContext(buildAskSelectionCommand(raw, selected, line))
     showToast('已准备“询问选中文本”：选中文本已加入上下文，请在输入框补充问题后发送。')
   }
 
   const addFullNote = (): void => {
     if (!raw) return
-    setPendingContextAdd({ items: [{ path: raw.relPath }], label: raw.relPath })
-    showToast('已请求把整篇笔记加入上下文（将在下一条消息前注入）。')
+    queueAskWithContext({
+      question: '',
+      withSelection: false,
+      contextItems: [{ path: raw.relPath }],
+      contextLabel: raw.relPath,
+    })
+    showToast('已把整篇笔记加入上下文。')
   }
 
+  /** 询问当前笔记：整篇笔记上下文与提问作为同一条命令入队，无需先手动“加入上下文”。 */
   const askNote = (): void => {
     if (!raw) return
-    setPendingAsk({ question: '请分析当前笔记「' + raw.title + '」（' + raw.relPath + '）的内容并回答我的问题：', withSelection: false })
-    showToast('已准备“询问当前笔记”，请在输入框补充问题后发送。')
+    queueAskWithContext(buildAskNoteCommand(raw))
+    showToast('已准备“询问当前笔记”：整篇笔记已加入上下文，请在输入框补充问题后发送。')
   }
 
-  const askHeading = (heading?: string): void => {
+  /** 询问当前标题：对应标题范围的上下文与提问作为同一条命令入队。 */
+  const askHeading = (range?: HeadingRange): void => {
     if (!raw) return
-    setPendingAsk({ question: '请分析当前笔记「' + raw.title + '」中标题「' + (heading || '当前标题') + '」下的内容并回答我的问题：', withSelection: false })
-    showToast('已准备“询问标题”，请在输入框补充问题后发送。')
+    const r = range ?? currentHeadingRange()
+    if (!r) {
+      showToast('本笔记没有标题，无法执行“询问当前标题”。')
+      return
+    }
+    queueAskWithContext(buildAskHeadingCommand(raw, r))
+    showToast('已准备“询问当前标题”：标题「' + r.heading.text + '」范围已加入上下文，请在输入框补充问题后发送。')
   }
 
   const copyLocator = (): void => {
@@ -430,7 +445,7 @@ export function Reader(): React.ReactElement {
     setSelEnd(e.target.selectionEnd)
   }
 
-  /** 询问选中文本（编辑模式，用 textarea 选区）。 */
+  /** 询问选中文本（编辑模式，用 textarea 选区）：统一命令，上下文与提问原子入队。 */
   const askSelection = (): void => {
     const text = selectedText().trim()
     if (!text || !raw) {
@@ -439,11 +454,7 @@ export function Reader(): React.ReactElement {
     }
     const line = selectionLine()
     setSelectionText(text)
-    setPendingContextAdd({ items: [{ path: raw.relPath, selectionText: text, startLine: line }], label: raw.relPath + '（选中文本）' })
-    setPendingAsk({
-      question: '请分析我在笔记「' + raw.title + '」中选中的这段文字（选中文本已加入上下文，见上方 chips，来源 ' + raw.relPath + ' 第 ' + line + ' 行附近）并回答我的问题：',
-      withSelection: true,
-    })
+    queueAskWithContext(buildAskSelectionCommand(raw, text, line))
     showToast('已准备“询问选中文本”：选中文本已加入上下文，请在输入框补充问题后发送。')
   }
 
@@ -724,7 +735,7 @@ export function Reader(): React.ReactElement {
     mode === 'view' && React.createElement('div', { className: 'obw-actions' },
       React.createElement('button', { className: 'obw-btn', onClick: addFullNote, disabled: !raw }, '加入上下文'),
       React.createElement('button', { className: 'obw-btn', onClick: askNote, disabled: !raw }, '询问当前笔记'),
-      React.createElement('button', { className: 'obw-btn', onClick: () => askHeading(headingFromSelection()), disabled: !raw }, '询问当前标题'),
+      React.createElement('button', { className: 'obw-btn', onClick: () => askHeading(), disabled: !raw }, '询问当前标题'),
       React.createElement('button', { className: 'obw-btn', onClick: onSelectText, disabled: !raw }, '询问选中文本'),
       React.createElement('button', {
         className: 'obw-btn',

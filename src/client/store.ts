@@ -44,6 +44,27 @@ export interface AiActionRequest {
   label: string
 }
 
+export interface ContextAddItem {
+  path: string
+  heading?: string
+  startLine?: number
+  endLine?: number
+  selectionText?: string
+}
+
+/**
+ * 统一的“提问 + 上下文”命令（Gate 1 修复）：
+ * 上下文与提问作为同一条命令单槽原子入队/出队（各一次 emit），
+ * 取代此前 pendingAsk + pendingContextAdd 两个独立槽位，
+ * 从根上消除“提问已填充但上下文尚未注入”的竞态。
+ */
+export interface AskWithContextRequest {
+  question: string
+  withSelection: boolean
+  contextItems: ContextAddItem[]
+  contextLabel: string
+}
+
 export interface WorkbenchSnapshot {
   state: WorkbenchState | null
   stateError: string
@@ -58,8 +79,7 @@ export interface WorkbenchSnapshot {
   contextTotal: number
   contextBudget: number
   selectionText: string
-  pendingAsk: { question: string; withSelection: boolean } | null
-  pendingContextAdd: { items: { path: string; heading?: string; startLine?: number; endLine?: number; selectionText?: string }[]; label: string } | null
+  pendingAskWithContext: AskWithContextRequest | null
   pendingAiAction: AiActionRequest | null
   activeSessionId: string
   version: number
@@ -81,8 +101,7 @@ let snapshot: WorkbenchSnapshot = {
   contextTotal: 0,
   contextBudget: 24000,
   selectionText: '',
-  pendingAsk: null,
-  pendingContextAdd: null,
+  pendingAskWithContext: null,
   pendingAiAction: null,
   activeSessionId: '',
   version: 0,
@@ -99,7 +118,7 @@ export function getSnapshot(): WorkbenchSnapshot {
   return snapshot
 }
 
-/** 当前活动会话（InputButton 消费 pendingAsk 时记录；Reader 用它轮询 AI 建议）。 */
+/** 当前活动会话（InputButton 消费 pendingAskWithContext 时记录；Reader 用它轮询 AI 建议）。 */
 export function setActiveSessionId(sessionId: string): void {
   if (!sessionId || snapshot.activeSessionId === sessionId) return
   snapshot = { ...snapshot, activeSessionId: sessionId }
@@ -156,30 +175,20 @@ export function setSelectionText(text: string): void {
   emit()
 }
 
-/** root scope 组件请求“询问”：由 session scope 组件消费并写入输入框。 */
-export function setPendingAsk(ask: { question: string; withSelection: boolean }): void {
-  snapshot = { ...snapshot, pendingAsk: ask }
+/**
+ * root scope 组件发起“提问 + 加入上下文”命令：单槽原子更新（一次 emit），
+ * 由 session scope 组件（InputButton）整条消费：先注入上下文，成功后再填提问。
+ */
+export function queueAskWithContext(req: AskWithContextRequest): void {
+  snapshot = { ...snapshot, pendingAskWithContext: req }
   emit()
 }
 
-export function takePendingAsk(): { question: string; withSelection: boolean } | null {
-  const ask = snapshot.pendingAsk
-  if (ask) snapshot = { ...snapshot, pendingAsk: null }
+export function takeAskWithContext(): AskWithContextRequest | null {
+  const req = snapshot.pendingAskWithContext
+  if (req) snapshot = { ...snapshot, pendingAskWithContext: null }
   emit()
-  return ask
-}
-
-/** root scope 组件请求“加入上下文”：由 session scope 组件消费（它持有 sessionId）。 */
-export function setPendingContextAdd(add: { items: { path: string; heading?: string; startLine?: number; endLine?: number; selectionText?: string }[]; label: string }): void {
-  snapshot = { ...snapshot, pendingContextAdd: add }
-  emit()
-}
-
-export function takePendingContextAdd(): { items: { path: string; heading?: string; startLine?: number; endLine?: number; selectionText?: string }[]; label: string } | null {
-  const add = snapshot.pendingContextAdd
-  if (add) snapshot = { ...snapshot, pendingContextAdd: null }
-  emit()
-  return add
+  return req
 }
 
 /** root scope 组件请求“AI 编辑操作”：由 session scope 组件消费并填入明确指令（绝不直接写文件）。 */
@@ -241,21 +250,15 @@ export function compareWithPrevious(): { ok: boolean; message?: string } {
   }
   const current = stack[snapshot.readerIndex]
   const previous = stack[snapshot.readerIndex - 1]
-  snapshot = {
-    ...snapshot,
-    pendingContextAdd: {
-      items: [
-        { path: previous.relPath },
-        { path: current.relPath },
-      ],
-      label: previous.relPath + ' ↔ ' + current.relPath,
-    },
-    pendingAsk: {
-      question: '请比较这两篇笔记（已加入上下文，见上方 chips）：「' + (previous.vaultName + '/' + previous.relPath) + '」与「' + (current.vaultName + '/' + current.relPath) + '」。请指出：1) 各自的核心内容与结论；2) 相同点；3) 不同点或矛盾之处；4) 可能的关联。回答引用必须使用 [vault:...] 格式。',
-      withSelection: false,
-    },
-  }
-  emit()
+  queueAskWithContext({
+    question: '请比较这两篇笔记（已加入上下文，见上方 chips）：「' + (previous.vaultName + '/' + previous.relPath) + '」与「' + (current.vaultName + '/' + current.relPath) + '」。请指出：1) 各自的核心内容与结论；2) 相同点；3) 不同点或矛盾之处；4) 可能的关联。回答引用必须使用 [vault:...] 格式。',
+    withSelection: false,
+    contextItems: [
+      { path: previous.relPath },
+      { path: current.relPath },
+    ],
+    contextLabel: previous.relPath + ' ↔ ' + current.relPath,
+  })
   return { ok: true }
 }
 
@@ -279,7 +282,7 @@ export async function refreshContext(sessionId: string): Promise<void> {
   }
 }
 
-export async function addContext(sessionId: string, items: { path: string; heading?: string; startLine?: number; endLine?: number; selectionText?: string }[], vaultId?: string): Promise<{ ok: boolean; message?: string }> {
+export async function addContext(sessionId: string, items: ContextAddItem[], vaultId?: string): Promise<{ ok: boolean; message?: string }> {
   try {
     const data = await apiPost('/obsidian-workbench/context' + enc({ session: sessionId }), { action: 'add', vault_id: vaultId, items })
     if (data && data.ok) {
