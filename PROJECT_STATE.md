@@ -5,17 +5,18 @@
 ```yaml
 baseline_commit: 1371a11 (gate7: v1.0.0-rc.0)
 current_branch: feature/notion-ai-editor
-current_phase: Gate 4（真实 AI 编辑端到端；Gate 5/6 计划见文件末尾）
+current_phase: Gate 5（真实笔记问答 Sentinel；Gate 6 计划见文件末尾）
 phase_status:
   phase_1_2: done  # Vault 连接 + Reader/Editor 双模式，commit 49b319b
   phase_3_host: done  # obsidian_propose_edit 工具 + accept/reject/undo 主机流程，commit a9cd274
   phase_3_client: done  # AI 建议前端，commit 23d11f0；Gate 1 修复已提交（见下）
-last_completed_gate: Gate 3B（完成：3180 obsidian-dev 加载插件后模型链 16/16 PASS；A/B 均通过）
-last_successful_command: node scripts/run-gate3-ab.mjs all（A 13/13 + B 16/16，ab-comparison 结论 PASS）+ typecheck/lint/build/npm test 79/79 全绿
+last_completed_gate: Gate 4（完成：3180 真实 AI 编辑端到端 27/27 PASS，模型真实调用 obsidian_propose_edit）
+last_successful_command: node scripts/dev-gate4.mjs（27/27）+ typecheck/lint/npm test 79/79 全绿
 last_exit_code: 0
 current_blocker: 无
-next_action: Gate 4 — 3180 真实 AI 编辑端到端（fixtures/vault-editor，模型真实调用 obsidian_propose_edit；
-             拒绝/接受/撤销/expectedHash 冲突保护；不得用 dev-inject 冒充）
+next_action: Gate 5 — fixtures/vault-editor 建含 OBSIDIAN_LIVE_CONTEXT_SENTINEL_847291 的笔记，
+             真实模型验证当前笔记/当前标题/选区问答（无需手动加入上下文、history 证明、返回 Sentinel、
+             引用卡片可点击定位）
 wip_patch: recovery/pre-gate3b-resume.patch  # 2026-08-17 交接快照（manifest 式清单+SHA256）
 recovery_audit:
   branch: feature/notion-ai-editor
@@ -147,14 +148,34 @@ production_profile_untouched: PARTIAL
 - 质量门禁：typecheck 0 / lint 0（26 文件）/ build 0 / npm test 79/79 PASS。
 - commit: test(gate3): verify model chain with and without obsidian plugin
 
+## Gate 4（已完成：真实 AI 编辑端到端 27/27 PASS）
+
+- 运行器：scripts/dev-gate4.mjs（自包含：起 3180 + Chrome CDP → 全流程 → 证据 → 关子进程）。
+  全程真实模型调用 obsidian_propose_edit（session.history 中 tool 事件 seq=154 起，args 含
+  path/old_text/new_text/reason=改写/expected_hash），**未使用 dev-inject 注入设施**。
+- 覆盖（27/27）：Vault 连接（vault-editor allowWrite）/会话/打开笔记/编辑模式/磁盘基线/
+  textarea 选区/「改写」指令填 composer/发送/指令入 history/模型真实调用 propose_edit/
+  Diff 卡（删除行+新增行）/Proposal 创建时磁盘不变/拒绝（UI 消失+磁盘不变）/
+  第二次真实调用→新 Proposal/接受后磁盘变化/撤销按钮可用/撤销后恢复/
+  第三条 Proposal/外部修改/expectedHash 冲突接受被拒（应用冲突提示）/冲突时磁盘未被覆盖/
+  fixture 还原/无未捕获异常与插件加载错误。
+- 调试发现（重要）：React 的 textarea onSelect 只响应真实浏览器事件流 —— headless 下仅
+  setSelectionRange + dispatchEvent('select') 不触发 onEditorSelect；需 select + mouseup + keyup
+  三连击（dev-gate4.mjs 的 SELECT_EVENTS 复用模式）。多轮真实模型交互需按 turn/end 计数 +
+  composer 可发送状态同步（waitTurnIdle），否则上一轮流式状态会吞掉点击。
+- 质量门禁：typecheck 0 / lint 0（26 文件）/ npm test 79/79 PASS。
+- 证据：recovery/gate4-evidence/gate4.json + 01~05 截图。
+- commit: test(gate4): real-model AI edit proposal end-to-end
+
 ## Gate 3B—6 剩余计划（每 Gate：测试→更新本文件→独立 commit→自动下一 Gate）
 
 - ~~**Gate 3B**~~：已完成（见上）。
-- **Gate 4（当前）**：真实 AI 编辑端到端（3180 + fixtures/vault-editor）：连接→打开→编辑模式→选中文字→AI 改写→
-  验证指令进入 session.history→模型真实调用 obsidian_propose_edit→Proposal 创建时磁盘不变→Diff 显示→
-  拒绝后磁盘不变→再生成→接受后磁盘变化→撤销恢复→外部修改后接受旧 Proposal→expectedHash 冲突拒绝。
-  **不得用 dev-inject 冒充真实模型验收**（注入设施仅保留为 UI 单测）。
-  commit: test(gate4): real-model AI edit proposal end-to-end
+- ~~**Gate 4**~~：已完成（见上）。
+- **Gate 5（当前）**：fixtures/vault-editor 创建含 OBSIDIAN_LIVE_CONTEXT_SENTINEL_847291 的笔记；真实模型分别验证
+  当前笔记问答/当前标题问答/当前选区问答：无需手动“加入上下文”；session.history 证明笔记内容进入请求；
+  模型准确返回 Sentinel；回答显示 vault、相对路径、heading（行号可获得时）；点击来源可打开定位。
+  不得仅凭 Context Chip、输入框出现提问或 HTTP 200 判定通过。
+  commit: test(gate5): sentinel note/heading/selection Q&A with real model
 - **Gate 5**：fixtures/vault-editor 创建含 OBSIDIAN_LIVE_CONTEXT_SENTINEL_847291 的笔记；真实模型分别验证
   当前笔记问答/当前标题问答/当前选区问答：无需手动“加入上下文”；session.history 证明笔记内容进入请求；
   模型准确返回 Sentinel；回答显示 vault、相对路径、heading（行号可获得时）；点击来源可打开定位。
