@@ -4,6 +4,7 @@
  */
 import type { VaultService } from './service.js'
 import type { ContextBus } from './context-bus.js'
+import { devInjectionEnabled } from './dev-inject.js'
 import { normalizeRelPath, PathError } from './paths.js'
 import { mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
@@ -278,6 +279,46 @@ export function registerWebRoutes(scope: WebScope, service: VaultService, bus: C
       return sendJson(res, result.ok ? 200 : 409, result)
     }
     return sendJson(res, 405, { ok: false, code: 'method', message: '仅支持 GET/POST' })
+  })
+
+  // Gate 2：开发环境专用 Proposal 注入（不依赖真实模型）。
+  // 仅在 devInjectionEnabled() 时响应（NODE_ENV 非 production 或显式测试开关）；
+  // 不进入 tools 目录；注入只建建议不写盘，写盘仅发生在正常 accept 流程。
+  route('/obsidian-workbench/dev/status', (_req, res) => {
+    sendJson(res, 200, { ok: true, devInjection: devInjectionEnabled() })
+  })
+
+  route('/obsidian-workbench/dev/proposal-inject', async (req, res) => {
+    if (!devInjectionEnabled()) {
+      return sendJson(res, 404, { ok: false, code: 'disabled', message: '开发注入通道未启用。' })
+    }
+    if (req.method !== 'POST') return sendJson(res, 405, { ok: false, code: 'method', message: '仅支持 POST' })
+    try {
+      const body = JSON.parse(await readBody(req, 2 * 1024 * 1024)) as {
+        session?: string
+        vault_id?: string
+        path?: string
+        old_text?: string
+        new_text?: string
+        reason?: string
+        expected_hash?: string
+      }
+      if (!body.session) return sendJson(res, 400, { ok: false, code: 'no_session', message: '缺少 session。' })
+      const vault = activeOr(body.vault_id ?? null)
+      if (!vault) return sendJson(res, 400, { ok: false, code: 'no_vault', message: '未配置任何 Vault。' })
+      const result = service.createProposal({
+        sessionId: body.session,
+        vaultId: vault.id,
+        path: body.path ?? '',
+        oldText: body.old_text ?? '',
+        newText: body.new_text ?? '',
+        reason: body.reason ?? '注入测试',
+        expectedHash: body.expected_hash ?? '',
+      })
+      return sendJson(res, result.ok ? 200 : 400, result)
+    } catch (error) {
+      return sendJson(res, 400, { ok: false, code: 'bad_request', message: String((error as Error)?.message ?? error) })
+    }
   })
 
   // Phase 1：受控 macOS 文件夹选择对话框（仅用户点击按钮时触发，不后台扫描）

@@ -10,11 +10,11 @@ phase_status:
   phase_1_2: done  # Vault 连接 + Reader/Editor 双模式，commit 49b319b
   phase_3_host: done  # obsidian_propose_edit 工具 + accept/reject/undo 主机流程，commit a9cd274
   phase_3_client: done  # AI 建议前端，commit 23d11f0；Gate 1 修复已提交（见下）
-last_completed_gate: Gate 1（恢复+代码修正：ask 动作自动附带上下文 + queuedAskWithContext 单槽命令）
-last_successful_command: npm test（76/76 PASS, exit 0）
+last_completed_gate: Gate 2（前半：dev-only Proposal 注入设施 + HTTP 层全链路自动验证 79/79）
+last_successful_command: npm test（79/79 PASS, exit 0）
 last_exit_code: 0
 current_blocker: 无
-next_action: Gate 2 — 仅开发环境可用的 Proposal 注入方法 + 浏览器验证 Diff/拒绝/接受/撤销/hash 冲突（不依赖真实模型）
+next_action: Gate 2 后半 — 3180 受管 Job 起 dev 实例 + headless Chrome CDP 浏览器验证（Diff/拒绝/接受/撤销/hash 冲突）；随后 Gate 3 最小隔离 Profile 模型链诊断
 wip_patch: recovery/notion-ai-editor-wip.patch  # 2026-08-17 恢复会话保存，132 行
 recovery_audit:
   branch: feature/notion-ai-editor
@@ -35,6 +35,19 @@ production_profile_untouched: PARTIAL
 - 开发用 fixtures/vault 或用户复制的测试 Vault；只有需用户选定真实 Vault 时才暂停一次。
 - 复用已完成的索引/路径安全/引用/上下文总线/原子写/备份/冲突检测/Proposal 主机流程，不重写。
 - case-document-intake skill 已加载：本任务为软件开发，非案件任务且无资料包路径 → prepare_case_bundle 不适用（已评估，跳过）。
+
+## Gate 2（前半已完成：注入设施 + 自动验证）
+
+- 新增 src/vault/dev-inject.ts：devInjectionEnabled() 门控 —— 显式开关 DSH_OBSIDIAN_DEV_INJECT=1|true|yes
+  即使生产也开；否则仅 NODE_ENV 明确且非 production 时开；NODE_ENV 未设置默认关。
+- web.ts 条件注册 POST /obsidian-workbench/dev/proposal-inject（门控关闭返回 404 disabled）与
+  GET /obsidian-workbench/dev/status。注入只调 VaultService.createProposal 绝不写盘；写盘仅经
+  正常 accept 流程；不进 tools.ts 工具目录（test/dev-inject.test.mjs 有静态断言）。
+- test/dev-inject.test.mjs（3 测试，HTTP 层伪注册表 + 真实 VaultService）：
+  门控组合 / 注入→列表→拒绝(磁盘不变)→再注入→接受(文件变化)→撤销(恢复)→hash 冲突拒绝接受→
+  关闸 404。全部 79/79 PASS。
+- 浏览器 DOM 验收（真实 Chrome）尚未执行：待 3180 dev 实例（受管 Job）就绪后进行。
+- commit: feat(dev): gated proposal injection for model-independent Proposal UI verification
 
 ## Gate 1（本轮已完成）
 
