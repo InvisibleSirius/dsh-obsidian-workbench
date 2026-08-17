@@ -90,12 +90,16 @@ export function registerWebRoutes(scope: WebScope, service: VaultService, bus: C
   route('/obsidian-workbench/state', (_req, res) => {
     const cfg = service.config()
     const active = service.activeVault()
+    const ops = service.opsInfo()
     sendJson(res, 200, {
       ok: true,
       activeVaultId: active?.id ?? '',
       writeMode: cfg.writeMode,
       maxContextChars: cfg.maxContextChars,
       maxFileBytes: cfg.maxFileBytes,
+      backupEnabled: ops.backupEnabled,
+      lastSaveAt: ops.lastSaveAt,
+      lastAiEditAt: ops.lastAiEditAt,
       vaults: cfg.vaults.map((v) => ({
         id: v.id,
         name: v.name,
@@ -424,8 +428,11 @@ export function registerWebRoutes(scope: WebScope, service: VaultService, bus: C
     if (req.method !== 'POST') return sendJson(res, 405, { ok: false, code: 'method', message: '仅支持 POST' })
     try {
       const body = JSON.parse(await readBody(req, 64 * 1024)) as { vault_id?: string; allowWrite?: boolean; writeMode?: 'off' | 'ask' }
-      const cfg = service.config()
-      const result = await service.setWriteMode(body.vault_id ?? '', body.allowWrite === true, body.writeMode === 'ask' ? 'ask' : cfg.writeMode)
+      // 开启编辑 → 全局 writeMode='ask'；关闭编辑 → 若再无任何 Vault 授权写入则回到 'off'
+      const nextWriteMode = body.allowWrite === true
+        ? 'ask'
+        : service.config().vaults.some((v) => v.id !== body.vault_id && v.allowWrite) ? 'ask' : 'off'
+      const result = await service.setWriteMode(body.vault_id ?? '', body.allowWrite === true, nextWriteMode)
       return sendJson(res, result.ok ? 200 : 400, result)
     } catch (error) {
       return sendJson(res, 400, { ok: false, code: 'bad_request', message: String((error as Error)?.message ?? error) })

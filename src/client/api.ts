@@ -15,7 +15,38 @@ export interface WorkbenchState {
   activeVaultId: string
   writeMode: string
   maxContextChars: number
+  backupEnabled: boolean
+  lastSaveAt: number | null
+  lastAiEditAt: number | null
   vaults: VaultSummary[]
+}
+
+export interface NoteRawData {
+  vaultId: string
+  vaultName: string
+  relPath: string
+  title: string
+  content: string
+  contentHash: string
+  mtime: number
+  size: number
+  eol: 'crlf' | 'lf'
+  totalLines: number
+  outline: { level: number; text: string; anchor: string; line: number }[]
+  citation: string
+}
+
+export interface SaveResult {
+  ok: boolean
+  code?: string
+  message?: string
+  relPath?: string
+  contentHash?: string
+  mtime?: number
+  bytes?: number
+  backupPath?: string
+  currentHash?: string
+  currentContent?: string
 }
 
 async function asJson(res: Response): Promise<unknown> {
@@ -53,6 +84,35 @@ export function enc(params: Record<string, string>): string {
 
 export function noteUrl(vaultId: string, path: string, extra?: Record<string, string>): string {
   return '/obsidian-workbench/note' + enc({ vault: vaultId, path, ...(extra ?? {}) })
+}
+
+export function noteRawUrl(vaultId: string, path: string): string {
+  return '/obsidian-workbench/note-raw' + enc({ vault: vaultId, path })
+}
+
+export function fileStateUrl(vaultId: string, path: string): string {
+  return '/obsidian-workbench/file-state' + enc({ vault: vaultId, path })
+}
+
+export async function saveNote(vaultId: string, path: string, content: string, expectedHash: string): Promise<SaveResult> {
+  try {
+    const data = await apiPost('/obsidian-workbench/save', { vault_id: vaultId, path, content, expected_hash: expectedHash })
+    return (data ?? { ok: false, code: 'server_error' }) as SaveResult
+  } catch (error) {
+    return { ok: false, code: 'server_error', message: String((error as Error)?.message ?? error) }
+  }
+}
+
+export async function validateVaultPath(path: string): Promise<any> {
+  return apiPost('/obsidian-workbench/vaults', { action: 'validate', path })
+}
+
+export async function pickFolder(): Promise<any> {
+  return apiPost('/obsidian-workbench/pick-folder', {})
+}
+
+export function oplogUrl(limit: number): string {
+  return '/obsidian-workbench/oplog' + enc({ limit: String(limit) })
 }
 
 export function attachmentUrl(vaultId: string, path: string): string {

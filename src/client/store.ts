@@ -47,7 +47,7 @@ export interface WorkbenchSnapshot {
   version: number
 }
 
-const DEFAULT_STATE: WorkbenchState = { activeVaultId: '', writeMode: 'off', maxContextChars: 24000, vaults: [] }
+const DEFAULT_STATE: WorkbenchState = { activeVaultId: '', writeMode: 'off', maxContextChars: 24000, backupEnabled: true, lastSaveAt: null, lastAiEditAt: null, vaults: [] }
 
 let snapshot: WorkbenchSnapshot = {
   state: null,

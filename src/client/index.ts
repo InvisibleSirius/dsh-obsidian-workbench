@@ -106,6 +106,14 @@ export const CSS = [
   '.obw-backlink-path { font-size: 11px; color: var(--dsw-alias-brand-primary, #79a9ff); }',
   '.obw-backlink-display { font-size: 11px; color: var(--dsw-alias-label-tertiary, #8b8f98); }',
   '.obw-hr { border-top: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.12)); margin: 10px 0; }',
+  '.obw-editor { flex: 1; width: 100%; box-sizing: border-box; background: var(--dsw-alias-bg-layer-2, #20222a); color: var(--dsw-alias-label-primary, #f4f4f5);',
+  'border: none; resize: none; padding: 12px 14px; font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; line-height: 1.65; outline: none; }',
+  '.obw-editor-toolbar { display: flex; gap: 6px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.1)); }',
+  '.obw-dirty-tag { font-size: 11px; color: var(--dsw-alias-state-warn-primary, #d29922); }',
+  '.obw-banner-warn { display: flex; gap: 8px; align-items: center; padding: 6px 10px; background: rgba(210,153,34,.12); border-bottom: 1px solid rgba(210,153,34,.3); font-size: 12px; color: var(--dsw-alias-state-warn-primary, #d29922); }',
+  '.obw-conflict { margin: 8px 10px; border: 1px solid rgba(255,134,134,.45); border-radius: 10px; padding: 8px 10px; font-size: 12px; background: rgba(255,134,134,.08); }',
+  '.obw-conflict-actions { display: flex; gap: 8px; margin-top: 6px; flex-wrap: wrap; }',
+  '.obw-conflict-pre { max-height: 180px; overflow: auto; margin: 8px 0 0; padding: 8px; border-radius: 8px; background: rgba(0,0,0,.25); font-family: ui-monospace, Menlo, monospace; font-size: 11px; white-space: pre-wrap; }',
 ].join('\n')
 
 export function apply(ctx: ClientContext): void {
