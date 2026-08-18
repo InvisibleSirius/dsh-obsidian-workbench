@@ -14,6 +14,7 @@ import { ContextDock } from './ui/ContextDock.js'
 import { CitationsTail, citationsDefinition, selectVaultCitations } from './ui/CitationsTail.js'
 import { SettingsPage } from './ui/SettingsPage.js'
 import { FooterButton } from './ui/FooterButton.js'
+import { MARKDOWN_CSS } from './styles/markdown.js'
 
 interface ClientContext {
   slots: {
@@ -137,6 +138,7 @@ export const CSS = [
   '.obw-diff-del { background: rgba(255,134,134,.14); color: #ff9d9d; }',
   '.obw-diff-add { background: rgba(86,188,120,.14); color: #8fd6a4; }',
   '.obw-diff-same { color: var(--dsw-alias-label-tertiary, #8b8f98); }',
+  MARKDOWN_CSS,
 ].join('\n')
 
 export function apply(ctx: ClientContext): void {

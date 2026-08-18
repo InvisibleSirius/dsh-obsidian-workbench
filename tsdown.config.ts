@@ -23,6 +23,11 @@ const clientBundle: UserConfig = {
   dts: false,
   sourcemap: true,
   clean: false,
+  alias: {
+    'node:process': fileURLToPath(new URL('./src/client/node-shims/process.ts', import.meta.url)),
+    'node:path': fileURLToPath(new URL('./src/client/node-shims/path.ts', import.meta.url)),
+    'node:url': fileURLToPath(new URL('./src/client/node-shims/url.ts', import.meta.url)),
+  },
   define: {
     'process.env.NODE_ENV': JSON.stringify(process.env.NODE_ENV ?? 'production'),
   },

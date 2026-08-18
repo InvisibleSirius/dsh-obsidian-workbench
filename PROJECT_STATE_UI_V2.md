@@ -5,21 +5,18 @@ Document Workspace V2 重构 —— 阶段进度与门禁状态。
 ```yaml
 base_commit: 777f155
 branch: feature/document-workspace-v2
-current_gate: gate1-renderer
-last_completed_gate: (audit-baseline)
+current_gate: gate2-workspace
+last_completed_gate: gate1-renderer
 last_test_command: node --test --test-timeout=30000 test/*.test.mjs
-last_exit_code: (pending baseline run)
-latest_screenshot: recovery/ui-v2/baseline/reader-current.png
+last_exit_code: 0
+latest_screenshot: recovery/ui-v2/gate1-renderer/03-gallery-full.png
 known_visual_defects:
-  - 右侧阅读器是窄抽屉（默认 480px），非文档画布
-  - Markdown 逐行渲染，连续段落被拆成多个 <p>
-  - 图片不内联，点击占位符后堆到正文底部
-  - 无反链/无 callout/无任务列表/无脚注
-  - 编辑模式是纯 textarea，无语法高亮
-  - AI 菜单是编辑区顶部横排大按钮
-  - Proposal 是三个大 <pre>（原文/建议/Diff）
-  - 顶部按钮排排坐、无图标、无 tooltip 层级
-next_action: "Gate 0 已冻结基线并完成审计；进入 Gate 1：评估并搭建 Markdown AST 渲染器"
+  - 右侧阅读区仍是窄抽屉，非文档画布（Gate 2 处理）
+  - 顶部仍是等权重文字按钮 + 横向 TOC（Gate 2 重构顶部文档栏与 Outline）
+  - 编辑模式仍是 textarea（Gate 3 CodeMirror）
+  - AI 菜单仍是顶部横排大按钮 + 三个大 pre Proposal（Gate 4）
+  - bundle: 762 kB min / 159 kB gzip（remark/micromark 生态，需记录）
+next_action: "进入 Gate 2：Document Workspace 视觉重构（文档画布/顶部栏/Outline+反链+属性 Tab/Docked+Focus）"
 production_3080_untouched: true
 real_vault_connected: false
 ```
@@ -51,8 +48,8 @@ Vault=fixtures/vault-editor
 | Gate | 内容 | 状态 |
 | ---- | ---- | ---- |
 | 0    | 冻结基线 777f155、分支、审计、基线截图 | 完成 |
-| 1    | Markdown 渲染器（AST + GFM + Obsidian + Frontmatter + Gallery） | 进行中 |
-| 2    | Document Workspace 视觉重构（画布/顶部栏/Outline） | 待开始 |
+| 1    | Markdown 渲染器（AST + GFM + Obsidian + Frontmatter + Gallery） | 完成 |
+| 2    | Document Workspace 视觉重构（画布/顶部栏/Outline） | 进行中 |
 | 3    | CodeMirror 编辑器 + 分屏预览 | 待开始 |
 | 4    | AI 笔记内交互（浮动工具栏 + Proposal 审查） | 待开始 |
 | 5    | 完整视觉与功能验收 | 待开始 |

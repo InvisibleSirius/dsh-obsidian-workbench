@@ -9,3 +9,4 @@ fixtures/vault/*.md
 backups/
 
 recovery/
+.chrome-v2-profile/

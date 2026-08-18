@@ -16,8 +16,9 @@ import type { NoteRawData, ProposalView, UndoState } from '../api.js'
 import { getSnapshot, subscribe, toggleRight, readerBack, readerForward, setSelectionText, queueAskWithContext, setPendingAiAction, openNoteInReader, compareWithPrevious } from '../store.js'
 import { buildAskNoteCommand, buildAskHeadingCommand, buildAskSelectionCommand, headingRanges, headingRangeForLine } from '../ask-command.js'
 import type { HeadingRange } from '../ask-command.js'
-import { renderMarkdownLines } from '../../shared/mdrender.js'
-import type { MdNode } from '../../shared/mdrender.js'
+import { MarkdownReadingView } from '../document/MarkdownReadingView.js'
+import type { RenderHandlers } from '../markdown/renderer.js'
+import { buildTargetCandidates } from '../document/target.js'
 
 interface BacklinkView {
   path: string
@@ -60,49 +61,6 @@ function computeDiff(oldText: string, newText: string): DiffLine[] {
   return out
 }
 
-function treeToReact(nodes: MdNode[], opts: { onWikilink(target: string): void; onImage(src: string): void; headingRefs: Map<number, HTMLElement> }): React.ReactNode[] {
-  let headingIndex = 0
-  const map = (list: MdNode[]): React.ReactNode[] => list.map((node, i) => {
-    if (node.t === 'text') return node.v
-    const attrs: Record<string, unknown> = { ...node.attrs }
-    if (node.tag === 'hr') {
-      return React.createElement('div', { key: i, className: 'obw-hr' })
-    }
-    if (node.tag === 'a' && attrs['data-wikilink']) {
-      const target = String(attrs['data-wikilink'])
-      attrs.onClick = (e: { preventDefault(): void }) => {
-        e.preventDefault()
-        opts.onWikilink(target)
-      }
-      delete attrs['data-wikilink']
-    } else if (node.tag === 'a' && attrs['data-href']) {
-      const href = String(attrs['data-href'])
-      attrs.onClick = (e: { preventDefault(): void }) => {
-        e.preventDefault()
-        if (/^https?:\/\//i.test(href)) window.open(href, '_blank', 'noopener')
-        else opts.onWikilink(href)
-      }
-      delete attrs['data-href']
-    } else if (node.tag === 'img' && attrs['data-src']) {
-      const src = String(attrs['data-src'])
-      delete attrs['data-src']
-      attrs.onClick = () => opts.onImage(src)
-      attrs.title = '点击加载图片：' + src
-      attrs.style = { cursor: 'pointer', color: 'var(--dsw-alias-brand-primary, #79a9ff)', fontSize: 12 }
-      return React.createElement('span', { key: i, ...attrs }, '🖼 ' + (String(node.attrs.alt || '图片') || '附件'))
-    }
-    if (/^h[1-6]$/.test(node.tag)) {
-      const idx = headingIndex++
-      attrs.id = 'obw-h-' + idx
-      attrs.ref = (dom: HTMLElement | null) => {
-        if (dom) opts.headingRefs.set(idx, dom)
-      }
-    }
-    return React.createElement(node.tag, { key: i, ...attrs }, map(node.children))
-  })
-  return map(nodes)
-}
-
 function openInObsidian(vaultName: string, relPath: string): void {
   const uri = 'obsidian://open?vault=' + encodeURIComponent(vaultName) + '&file=' + encodeURIComponent(relPath)
   window.location.href = uri
@@ -120,7 +78,6 @@ export function Reader(): React.ReactElement {
   const [external, setExternal] = useState(false)
   const [err, setErr] = useState('')
   const [loading, setLoading] = useState(false)
-  const [images, setImages] = useState<Record<string, string>>({})
   const [backlinks, setBacklinks] = useState<BacklinkView[]>([])
   const [toast, setToast] = useState('')
   // Phase 3：编辑模式选区与 AI 建议
@@ -131,7 +88,6 @@ export function Reader(): React.ReactElement {
   const [undoState, setUndoState] = useState<UndoState>({ available: false })
   const [acceptingId, setAcceptingId] = useState('')
   const scrollRef = useRef<HTMLDivElement | null>(null)
-  const headingRefs = useRef(new Map<number, HTMLElement>())
   const editorRef = useRef<HTMLTextAreaElement | null>(null)
   const toastTimer = useRef<number | null>(null)
 
@@ -163,7 +119,6 @@ export function Reader(): React.ReactElement {
     setProposals([])
     setSelStart(0)
     setSelEnd(0)
-    headingRefs.current = new Map()
     void apiGet(noteRawUrl(openNote.vaultId, openNote.relPath)).then((d) => {
       setLoading(false)
       if (d && d.ok) {
@@ -183,11 +138,12 @@ export function Reader(): React.ReactElement {
 
   useEffect(() => {
     if (!openNote?.heading || !raw) return
-    const idx = raw.outline.findIndex((h) => h.anchor === openNote.heading || h.text === openNote.heading)
-    if (idx < 0) return
+    const anchor = raw.outline.find((h) => h.anchor === openNote.heading || h.text === openNote.heading)?.anchor
+    if (!anchor) return
     const timer = window.setTimeout(() => {
-      headingRefs.current.get(idx)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    }, 200)
+      const el = scrollRef.current?.querySelector('[data-anchor="' + CSS.escape(anchor) + '"]')
+      el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }, 300)
     return () => window.clearTimeout(timer)
   }, [raw, openNote?.heading])
 
@@ -390,47 +346,6 @@ export function Reader(): React.ReactElement {
     void navigator.clipboard.writeText(raw.citation).then(() => showToast('已复制来源定位：' + raw.citation)).catch(() => showToast('复制失败：' + raw.citation))
   }
 
-  const wikilinkClick = (target: string): void => {
-    if (!raw) return
-    const clean = target.split('#')[0].trim()
-    let candidate = clean
-    if (!/\.md$/i.test(candidate)) candidate = candidate + '.md'
-    const base = raw.relPath.includes('/') ? raw.relPath.slice(0, raw.relPath.lastIndexOf('/') + 1) : ''
-    const tryPaths = [base + candidate, candidate]
-    const attempt = (paths: string[]): void => {
-      if (!paths.length) {
-        showToast('未找到内部链接目标：' + target)
-        return
-      }
-      const path = paths[0]
-      apiGet(noteRawUrl(raw.vaultId, path)).then((d) => {
-        if (d && d.ok) {
-          const heading = target.includes('#') ? target.split('#')[1] : undefined
-          openNoteInReader({ vaultId: raw.vaultId, vaultName: raw.vaultName, relPath: (d as NoteRawData).relPath, heading })
-        } else {
-          attempt(paths.slice(1))
-        }
-      }).catch(() => attempt(paths.slice(1)))
-    }
-    attempt(tryPaths)
-  }
-
-  const imageClick = (src: string): void => {
-    if (!raw) return
-    if (images[src]) {
-      showToast('图片已加载')
-      return
-    }
-    const base = raw.relPath.includes('/') ? raw.relPath.slice(0, raw.relPath.lastIndexOf('/') + 1) : ''
-    void fetchAttachment(raw.vaultId, base + src).then((url) => {
-      if (url) {
-        setImages((prev) => ({ ...prev, [src]: url }))
-      } else {
-        showToast('图片加载失败或不受支持：' + src)
-      }
-    })
-  }
-
   const doUndo = (): void => {
     editorRef.current?.focus()
     try { document.execCommand('undo') } catch { /* 浏览器不支持时静默 */ }
@@ -599,6 +514,52 @@ export function Reader(): React.ReactElement {
     }).catch((e) => showToast(String((e as Error)?.message ?? e)))
   }
 
+  /** 定位目标笔记：按候选路径探测（同 wikilinkClick 语义），返回真相对路径或 null。 */
+  const probeNotePath = (target: string): Promise<string | null> => {
+    if (!raw) return Promise.resolve(null)
+    const candidates = buildTargetCandidates(raw.relPath, target)
+    const attempt = (paths: string[]): Promise<string | null> => {
+      if (!paths.length) return Promise.resolve(null)
+      const path = paths[0]
+      return apiGet(noteRawUrl(raw.vaultId, path)).then((d) => {
+        return d && d.ok ? (d as NoteRawData).relPath : attempt(paths.slice(1))
+      }).catch(() => attempt(paths.slice(1)))
+    }
+    return attempt(candidates)
+  }
+
+  /** MarkdownReader 处理器：图片/嵌入/内链全部走 Vault 安全接口。 */
+  const renderHandlers: RenderHandlers = {
+    onWikilink: (target, subpath) => {
+      if (!raw) return
+      const head = target || (raw as NoteRawData).relPath
+      void probeNotePath(head).then((resolved) => {
+        if (!resolved) {
+          showToast('未找到内部链接目标：' + (target || '当前笔记'))
+          return
+        }
+        openNoteInReader({ vaultId: raw.vaultId, vaultName: raw.vaultName, relPath: resolved, heading: subpath || ((target || '').includes('#') ? subpath : undefined) })
+      })
+    },
+    resolveImage: (target) => {
+      if (!raw) return Promise.resolve(null)
+      return fetchAttachment(raw.vaultId, target)
+    },
+    resolveEmbed: (target, subpath) => {
+      if (!raw) return Promise.resolve(null)
+      const key = raw.relPath
+      // 自引用：同一笔记被嵌入 → 循环阻断
+      return probeNotePath(target || '').then((resolved) => {
+        if (!resolved) return null
+        if (resolved === key) return '__cycle__'
+        return apiGet(noteRawUrl(raw.vaultId, resolved)).then((d) => {
+          if (d && d.ok) return (d as NoteRawData).content
+          return null
+        })
+      })
+    },
+  }
+
   if (!snap.rightOpen) return React.createElement('div')
   if (!openNote) {
     return React.createElement('div', { className: 'obw-reader' },
@@ -734,7 +695,8 @@ export function Reader(): React.ReactElement {
         className: 'obw-toc-item',
         style: { marginLeft: (h.level - 1) * 8 },
         onClick: () => {
-          headingRefs.current.get(i)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+          const el = scrollRef.current?.querySelector('[data-anchor="' + CSS.escape(h.anchor) + '"]')
+          el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
         },
       }, h.text)),
     ),
@@ -770,37 +732,28 @@ export function Reader(): React.ReactElement {
     },
       loading && React.createElement('div', { className: 'obw-muted' }, '读取中…'),
       err && React.createElement('div', { className: 'obw-warn' }, err),
-      raw && React.createElement('div', { className: 'obw-md' },
-        ...treeToReact(renderMarkdownLines(raw.content.split('\n')), {
-          onWikilink: wikilinkClick,
-          onImage: imageClick,
-          headingRefs: headingRefs.current,
-        }),
-        Object.keys(images).length > 0 && React.createElement('div', { style: { marginTop: 10 } },
-          Object.entries(images).map(([src, url]) => React.createElement('img', {
-            key: src,
-            src: url,
-            alt: src,
-            style: { maxWidth: '100%', borderRadius: 8, marginBottom: 8, display: 'block' },
-          })),
-        ),
-        backlinks.length > 0 && React.createElement('div', { className: 'obw-backlinks' },
-          React.createElement('div', { className: 'obw-backlinks-title' }, '反链（' + backlinks.length + '）'),
-          backlinks.map((l, i) => React.createElement('div', {
-            key: l.path + ':' + l.line + ':' + i,
-            className: 'obw-backlink-row',
-            title: l.citation,
-            onClick: () => raw && openNoteInReader({
-              vaultId: raw.vaultId,
-              vaultName: raw.vaultName,
-              relPath: l.path,
-              startLine: l.line,
-            }),
-          },
-            React.createElement('span', { className: 'obw-backlink-path' }, l.path + (l.heading ? ' # ' + l.heading : '') + ' · L' + l.line),
-            React.createElement('span', { className: 'obw-backlink-display' }, l.display || l.kind),
-          )),
-        ),
+      raw && React.createElement(MarkdownReadingView, {
+        content: raw.content,
+        vaultId: raw.vaultId,
+        relPath: raw.relPath,
+        handlers: renderHandlers,
+      }),
+      raw && backlinks.length > 0 && React.createElement('div', { className: 'obw-backlinks' },
+        React.createElement('div', { className: 'obw-backlinks-title' }, '反链（' + backlinks.length + '）'),
+        backlinks.map((l, i) => React.createElement('div', {
+          key: l.path + ':' + l.line + ':' + i,
+          className: 'obw-backlink-row',
+          title: l.citation,
+          onClick: () => raw && openNoteInReader({
+            vaultId: raw.vaultId,
+            vaultName: raw.vaultName,
+            relPath: l.path,
+            startLine: l.line,
+          }),
+        },
+          React.createElement('span', { className: 'obw-backlink-path' }, l.path + (l.heading ? ' # ' + l.heading : '') + ' · L' + l.line),
+          React.createElement('span', { className: 'obw-backlink-display' }, l.display || l.kind),
+        )),
       ),
     ),
     toast && React.createElement('div', {
