@@ -6,5 +6,5 @@ export const env = {}
 export const platform = 'browser'
 export function cwd() { return '/' }
 export const pid = 0
-export function nextTick(fn) { void Promise.resolve().then(fn) }
+export function nextTick(fn: () => void): void { void Promise.resolve().then(() => fn()) }
 export default { env, platform, cwd, pid, nextTick }

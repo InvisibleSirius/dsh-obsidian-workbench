@@ -75,6 +75,14 @@ export interface WorkbenchSnapshot {
   openNote: OpenNoteRef | null
   readerStack: OpenNoteRef[]
   readerIndex: number
+  /** 文档工作区模式：view（阅读）/ edit（编辑）/ split（分屏） */
+  docMode: 'view' | 'edit' | 'split'
+  /** Focus 模式：全屏悬浮文档画布 */
+  focused: boolean
+  /** 右侧辅助栏（Outline/Backlinks/Properties）是否展开 */
+  asideOpen: boolean
+  /** 辅助栏当前 Tab */
+  asideTab: 'outline' | 'backlinks' | 'properties'
   contextEntries: ContextEntryView[]
   contextTotal: number
   contextBudget: number
@@ -87,16 +95,38 @@ export interface WorkbenchSnapshot {
 
 const DEFAULT_STATE: WorkbenchState = { activeVaultId: '', writeMode: 'off', maxContextChars: 24000, backupEnabled: true, lastSaveAt: null, lastAiEditAt: null, vaults: [] }
 
+const LS_RIGHT_WIDTH = 'obw.rightWidth'
+const LS_DOC_MODE = 'obw.docMode'
+
+function storedRightWidth(): number {
+  try {
+    const v = Number(localStorage.getItem(LS_RIGHT_WIDTH))
+    if (Number.isFinite(v) && v >= 520 && v <= 1400) return v
+  } catch { /* 忽略 */ }
+  return 560
+}
+function storedDocMode(): 'view' | 'edit' | 'split' {
+  try {
+    const v = localStorage.getItem(LS_DOC_MODE)
+    if (v === 'edit' || v === 'split') return v
+  } catch { /* 忽略 */ }
+  return 'view'
+}
+
 let snapshot: WorkbenchSnapshot = {
   state: null,
   stateError: '',
   leftOpen: false,
   rightOpen: false,
   leftWidth: 300,
-  rightWidth: 480,
+  rightWidth: storedRightWidth(),
   openNote: null,
   readerStack: [],
   readerIndex: -1,
+  docMode: storedDocMode(),
+  focused: false,
+  asideOpen: false,
+  asideTab: 'outline',
   contextEntries: [],
   contextTotal: 0,
   contextBudget: 24000,
@@ -166,8 +196,50 @@ export function setLeftWidth(width: number): void {
 }
 
 export function setRightWidth(width: number): void {
-  snapshot = { ...snapshot, rightWidth: Math.min(Math.max(width, 320), 960) }
+  const w = Math.min(Math.max(width, 520), 1400)
+  snapshot = { ...snapshot, rightWidth: w }
+  try { localStorage.setItem(LS_RIGHT_WIDTH, String(w)) } catch { /* 忽略 */ }
   emit()
+}
+
+/** 设置文档工作区模式（阅读/编辑/分屏），记忆最后模式。 */
+export function setDocMode(mode: 'view' | 'edit' | 'split'): void {
+  if (snapshot.docMode === mode) return
+  snapshot = { ...snapshot, docMode: mode }
+  try { localStorage.setItem(LS_DOC_MODE, mode) } catch { /* 忽略 */ }
+  emit()
+}
+
+/** Focus 模式开关（直接强制到 focused）。 */
+export function setFocused(focused: boolean): void {
+  if (snapshot.focused === focused) return
+  snapshot = { ...snapshot, focused }
+  emit()
+}
+
+/** 切换右侧辅助栏（Outline/Backlinks/Properties）展开状态。 */
+export function toggleAside(force?: boolean): void {
+  snapshot = { ...snapshot, asideOpen: force !== undefined ? force : !snapshot.asideOpen }
+  emit()
+}
+
+export function setAsideTab(tab: 'outline' | 'backlinks' | 'properties'): void {
+  if (snapshot.asideTab === tab) return
+  snapshot = { ...snapshot, asideTab: tab, asideOpen: true }
+  emit()
+}
+
+/** 比较两篇笔记：整篇入上下文 + 比较提问（更多菜单使用）。 */
+export function enqueueCompare(previous: OpenNoteRef, current: OpenNoteRef): void {
+  queueAskWithContext({
+    question: '请比较这两篇笔记（已加入上下文，见上方 chips）：「' + previous.vaultName + '/' + previous.relPath + '」与「' + current.vaultName + '/' + current.relPath + '」。请指出：1) 各自的核心内容与结论；2) 相同点；3) 不同点或矛盾之处；4) 可能的关联。回答引用必须使用 [vault:...] 格式。',
+    withSelection: false,
+    contextItems: [
+      { path: previous.relPath },
+      { path: current.relPath },
+    ],
+    contextLabel: previous.relPath + ' ↔ ' + current.relPath,
+  })
 }
 
 export function setSelectionText(text: string): void {

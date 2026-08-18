@@ -1,12 +1,13 @@
 /**
  * WorkbenchOverlay：shell.overlay 根组件（root scope）。
- * 渲染左右两个可调宽抽屉 + 悬浮开关；抽屉本身 pointer-events:auto。
+ * 渲染左右两个可调宽抽屉 + 悬浮开关；右抽屉 = DocumentWorkspace（文档工作区）。
+ * Focus 模式下 DocumentWorkspace 全屏悬浮覆盖对话区，但保留 Esc 退出。
  */
 import React, { useEffect, useRef } from 'react'
 import { useSyncExternalStore } from 'react'
 import { getSnapshot, subscribe, toggleLeft, toggleRight, setLeftWidth, setRightWidth, refreshState } from '../store.js'
 import { NavPanel } from './NavPanel.js'
-import { Reader } from './Reader.js'
+import { DocumentWorkspace } from '../document/DocumentWorkspace.js'
 
 function Resizer(props: { side: 'left' | 'right'; current: number; onChange(w: number): void }): React.ReactElement {
   const dragging = React.useRef(false)
@@ -45,7 +46,7 @@ function Resizer(props: { side: 'left' | 'right'; current: number; onChange(w: n
 export function WorkbenchOverlay(): React.ReactElement {
   const snap = useSyncExternalStore(subscribe, getSnapshot)
 
-  // 挂载时拉取 Vault/配置状态（此前无人调用 refreshState，抽屉永远显示“尚未配置 Vault”）
+  // 挂载时拉取 Vault/配置状态
   React.useEffect(() => {
     void refreshState()
   }, [])
@@ -58,12 +59,20 @@ export function WorkbenchOverlay(): React.ReactElement {
       React.createElement(Resizer, { side: 'left', current: snap.leftWidth, onChange: setLeftWidth }),
       React.createElement(NavPanel),
     ),
-    snap.rightOpen && React.createElement('div', {
+    // Docked：内嵌可调宽抽屉
+    snap.rightOpen && !snap.focused && React.createElement('div', {
       className: 'obw-drawer obw-drawer-right',
       style: { width: snap.rightWidth, pointerEvents: 'auto' },
     },
       React.createElement(Resizer, { side: 'right', current: snap.rightWidth, onChange: setRightWidth }),
-      React.createElement(Reader),
+      React.createElement(DocumentWorkspace),
+    ),
+    // Focus：全屏文档工作区
+    snap.rightOpen && snap.focused && React.createElement('div', {
+      className: 'obw-drawer obw-drawer-right obw-drawer-focus',
+      style: { width: '100vw', pointerEvents: 'auto' },
+    },
+      React.createElement(DocumentWorkspace),
     ),
     !snap.leftOpen && React.createElement('button', {
       className: 'obw-toggle obw-toggle-left',
@@ -74,8 +83,8 @@ export function WorkbenchOverlay(): React.ReactElement {
     !snap.rightOpen && React.createElement('button', {
       className: 'obw-toggle obw-toggle-right',
       style: { pointerEvents: 'auto' },
-      title: '打开笔记阅读器',
+      title: '打开笔记文档工作区',
       onClick: () => toggleRight(true),
-    }, '阅读'),
+    }, '文档'),
   )
 }
