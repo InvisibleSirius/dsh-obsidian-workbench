@@ -86,6 +86,7 @@ export interface NoteDocument {
   setSelectionTextExternal(text: string): void
   setDraft(v: string): void
   setDirty(v: boolean): void
+  setEditorSelection(start: number, end: number): void
   onEditorSelect(e: { target: { selectionStart: number; selectionEnd: number; value?: string } }): void
   selectedText(): string
   selectionLine(): number
@@ -397,6 +398,12 @@ export function useNoteDocument(): NoteDocument {
     setSelEnd(e.target.selectionEnd)
   }
 
+  /** CodeMirror 编辑器选区变更回调（受控，供 AI 选区工具栏与分屏定位使用）。 */
+  const setEditorSelection = useCallback((start: number, end: number): void => {
+    setSelStart(start)
+    setSelEnd(end)
+  }, [])
+
   /** 阅读画布上鼠标抬起时记录选区文本（供后续操作）。 */
   const setSelectionTextExternal = useCallback((text: string): void => {
     setSelectionText(text)
@@ -590,7 +597,7 @@ export function useNoteDocument(): NoteDocument {
     scrollRef, editorRef, renderHandlers, showToast, setSelectionTextExternal,
     setDraft: (v) => { setDraft(v); setDirty(true) },
     setDirty, setExternal, setConflict, setCustomOp,
-    onEditorSelect,
+    setEditorSelection, onEditorSelect,
     selectedText, selectionLine,
     doSave, forceOverwrite, reloadFromDisk, doUndo, doRedo,
     currentHeadingRange, onSelectText, addFullNote, askNote, askHeading, copyLocator,

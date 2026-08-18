@@ -5,19 +5,18 @@ Document Workspace V2 重构 —— 阶段进度与门禁状态。
 ```yaml
 base_commit: 777f155
 branch: feature/document-workspace-v2
-current_gate: gate3-editor
-last_completed_gate: gate2-workspace
+current_gate: gate4-ai-workspace
+last_completed_gate: gate3-editor
 last_test_command: node --test --test-timeout=30000 test/*.test.mjs
 last_exit_code: 0
-latest_screenshot: recovery/ui-v2/gate2-workspace/02-docked-aside-outline.png
+latest_screenshot: recovery/ui-v2/gate3-editor/01-edit-codemirror.png
 known_visual_defects:
-  - 编辑模式仍是 textarea，无语法高亮（Gate 3 CodeMirror）
-  - AI 菜单仍是顶部横排大按钮 + 三个大 pre Proposal（Gate 4）
-  - 分屏仅为 textarea + 预览（Gate 3 换 CodeMirror 同步滚动/点击定位）
-  - 辅助栏属性 Tab 复用正文 Properties 卡片样式（后续可独立）
+  - AI 菜单仍是编辑区顶部横排大按钮 + 三个大 pre Proposal 卡片（Gate 4）
+  - 阅读模式尚无选区浮动工具栏（Gate 4）
+  - 分屏源码→预览同步为等比例滚动而非精确行映射（可接受的近似）
   - 窄 Docked 下文档栏标题省略号截断（tooltip 有完整路径）
-  - bundle: 830 kB min / 171 kB gzip
-next_action: "进入 Gate 3：用 CodeMirror 6 替换 textarea（语法高亮/搜索替换/分屏预览）"
+  - bundle: ~1.92 MB min / 452 kB gzip（CodeMirror + remark 生态）
+next_action: "进入 Gate 4：重做 AI 笔记内交互（阅读/编辑选区浮动工具栏 + 紧凑 Proposal 审查 + 笔记问答入口）"
 production_3080_untouched: true
 real_vault_connected: false
 ```
@@ -51,8 +50,8 @@ Vault=fixtures/vault-editor
 | 0    | 冻结基线 777f155、分支、审计、基线截图 | 完成 |
 | 1    | Markdown 渲染器（AST + GFM + Obsidian + Frontmatter + Gallery） | 完成 |
 | 2    | Document Workspace 视觉重构（画布/顶部栏/Outline） | 完成 |
-| 3    | CodeMirror 编辑器 + 分屏预览 | 进行中 |
-| 4    | AI 笔记内交互（浮动工具栏 + Proposal 审查） | 待开始 |
+| 3    | CodeMirror 编辑器 + 分屏预览 | 完成 |
+| 4    | AI 笔记内交互（浮动工具栏 + Proposal 审查） | 进行中 |
 | 5    | 完整视觉与功能验收 | 待开始 |
 | 终    | 全量回归 + 文档 + 1.1.0-alpha.1 构建（不发布） | 待开始 |
 

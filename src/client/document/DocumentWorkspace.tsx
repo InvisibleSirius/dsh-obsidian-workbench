@@ -13,6 +13,7 @@ import { OutlinePanel } from './OutlinePanel.js'
 import { BacklinksPanel } from './BacklinksPanel.js'
 import { PropertiesTab } from './PropertiesTab.js'
 import { MarkdownReadingView } from './MarkdownReadingView.js'
+import MarkdownEditor, { MarkdownEditorHandle } from './MarkdownEditor.js'
 import type { ProposalView } from '../api.js'
 
 /** 画布最大宽度（阅读舒适度）。 */
@@ -43,19 +44,12 @@ function ReadingCanvas(props: { doc: ReturnType<typeof useNoteDocument> }): Reac
   )
 }
 
-/** 编辑画布：textarea（Gate 3 替换为 CodeMirror）。 */
+/** 编辑画布：CodeMirror（Gate 3）。 */
 function EditCanvas(props: { doc: ReturnType<typeof useNoteDocument> }): React.ReactElement {
   const { doc } = props
+  const editorHandle = useRef<MarkdownEditorHandle | null>(null)
   return React.createElement('div', { className: 'obw-editpane' },
-    React.createElement('div', { className: 'obw-edit-toolbar' },
-      React.createElement('button', { className: 'obw-tb-btn obw-tb-btn-text', disabled: doc.saving || !doc.dirty, onClick: doc.doSave, title: '保存（保存为显式用户行为）' }, '保存'),
-      React.createElement('button', { className: 'obw-tb-btn obw-tb-btn-text', disabled: !doc.dirty, onClick: () => doc.reloadFromDisk(true), title: '放弃未保存修改' }, '放弃'),
-      React.createElement('span', { className: 'obw-edit-tb-sep' }),
-      React.createElement('button', { className: 'obw-tb-btn', title: '撤销', onClick: doc.doUndo }, '撤销'),
-      React.createElement('button', { className: 'obw-tb-btn', title: '重做', onClick: doc.doRedo }, '重做'),
-      React.createElement('button', { className: 'obw-tb-btn', disabled: !doc.undoState.available, title: doc.undoState.available ? '撤销最近一次 AI 修改：' + (doc.undoState.path ?? '') : '无 AI 修改可撤销', onClick: doc.doUndoAi }, '撤销 AI'),
-      doc.dirty && React.createElement('span', { className: 'obw-dirty-tag' }, '未保存'),
-    ),
+    React.createElement(EditToolbar, { doc, handle: editorHandle }),
     doc.external && React.createElement('div', { className: 'obw-banner-warn' },
       React.createElement('span', {}, '⚠ 文件已在外部（如 Obsidian）被修改。'),
       React.createElement('button', { className: 'obw-tb-btn obw-tb-btn-text', onClick: () => doc.reloadFromDisk(true) }, '放弃我的修改并重载'),
@@ -85,18 +79,27 @@ function EditCanvas(props: { doc: ReturnType<typeof useNoteDocument> }): React.R
     doc.proposals.length > 0 && React.createElement('div', { className: 'obw-proposals' },
       doc.proposals.map((p) => React.createElement(ProposalCard, { key: p.proposalId, p, accepted: doc.acceptingId === p.proposalId, onAccept: () => doc.doAccept(p), onReject: () => doc.doReject(p), onRegen: () => doc.doRegenerate(p) })),
     ),
-    React.createElement('textarea', {
-      className: 'obw-editor',
-      ref: doc.editorRef as React.Ref<HTMLTextAreaElement>,
+    React.createElement(MarkdownEditor, {
+      ref: editorHandle,
       value: doc.draft,
-      spellCheck: false,
-      autoCapitalize: 'off',
-      autoCorrect: 'off',
-      onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => doc.setDraft(e.target.value),
-      onSelect: doc.onEditorSelect,
-      onKeyUp: doc.onEditorSelect,
-      onMouseUp: doc.onEditorSelect,
+      onChange: doc.setDraft,
+      onSelectionChange: doc.setEditorSelection,
+      className: 'obw-cm-edit',
     }),
+  )
+}
+
+/** 编辑工具栏撤销/重做经 CodeMirror handle（保留 AI 撤销）。 */
+function EditToolbar(props: { doc: ReturnType<typeof useNoteDocument>; handle: React.RefObject<MarkdownEditorHandle | null> }): React.ReactElement {
+  const { doc, handle } = props
+  return React.createElement('div', { className: 'obw-edit-toolbar' },
+    React.createElement('button', { className: 'obw-tb-btn obw-tb-btn-text', disabled: doc.saving || !doc.dirty, onClick: doc.doSave, title: '保存（保存为显式用户行为）' }, '保存'),
+    React.createElement('button', { className: 'obw-tb-btn obw-tb-btn-text', disabled: !doc.dirty, onClick: () => doc.reloadFromDisk(true), title: '放弃未保存修改恢复磁盘内容' }, '放弃'),
+    React.createElement('span', { className: 'obw-edit-tb-sep' }),
+    React.createElement('button', { className: 'obw-tb-btn', title: '撤销', onClick: () => handle.current?.undo() }, '撤销'),
+    React.createElement('button', { className: 'obw-tb-btn', title: '重做', onClick: () => handle.current?.redo() }, '重做'),
+    React.createElement('button', { className: 'obw-tb-btn', disabled: !doc.undoState.available, title: doc.undoState.available ? '撤销最近一次 AI 修改：' + (doc.undoState.path ?? '') : '无 AI 修改可撤销', onClick: doc.doUndoAi }, '撤销 AI'),
+    doc.dirty && React.createElement('span', { className: 'obw-dirty-tag' }, '未保存'),
   )
 }
 
@@ -134,6 +137,12 @@ function SplitCanvas(props: { doc: ReturnType<typeof useNoteDocument> }): React.
   const { doc } = props
   const [preview, setPreview] = useState(doc.draft)
   const previewTimer = useRef<number | null>(null)
+  const editorHandle = useRef<MarkdownEditorHandle | null>(null)
+  const srcScrollRef = useRef<HTMLDivElement | null>(null)
+  const prevScrollRef = useRef<HTMLDivElement | null>(null)
+  const syncing = useRef(false)
+
+  // 输入节流 300ms：昂贵的全量渲染不随着每次击键触发
   useEffect(() => {
     if (previewTimer.current !== null) window.clearTimeout(previewTimer.current)
     previewTimer.current = window.setTimeout(() => setPreview(doc.draft), 300)
@@ -141,25 +150,55 @@ function SplitCanvas(props: { doc: ReturnType<typeof useNoteDocument> }): React.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc.draft])
 
+  // 源码 → 预览 同步滚动（等比例）
+  const onSourceScroll = (): void => {
+    if (syncing.current) return
+    const s = srcScrollRef.current, p = prevScrollRef.current
+    if (!s || !p) return
+    const ratio = s.scrollHeight - s.clientHeight > 0 ? s.scrollTop / (s.scrollHeight - s.clientHeight) : 0
+    syncing.current = true
+    p.scrollTop = ratio * (p.scrollHeight - p.clientHeight)
+    window.setTimeout(() => { syncing.current = false }, 0)
+  }
+  const onPreviewScroll = (): void => {
+    if (syncing.current) return
+    const s = srcScrollRef.current, p = prevScrollRef.current
+    if (!s || !p) return
+    const ratio = p.scrollHeight - p.clientHeight > 0 ? p.scrollTop / (p.scrollHeight - p.clientHeight) : 0
+    syncing.current = true
+    s.scrollTop = ratio * (s.scrollHeight - s.clientHeight)
+    window.setTimeout(() => { syncing.current = false }, 0)
+  }
+  // 点击预览标题 → 定位源码
+  const previewClick = (e: React.MouseEvent): void => {
+    const target = e.target as HTMLElement
+    const anchorEl = target.closest('[data-anchor]')
+    if (!anchorEl || !doc.raw) return
+    const anchor = anchorEl.getAttribute('data-anchor') ?? ''
+    const h = doc.raw.outline.find((x) => x.anchor === anchor)
+    if (h) editorHandle.current?.scrollToLine(h.line)
+  }
+
   return React.createElement('div', { className: 'obw-split' },
     React.createElement('div', { className: 'obw-split-pane obw-split-source' },
       React.createElement('div', { className: 'obw-split-head' }, 'Markdown 源码'),
-      React.createElement('textarea', {
-        className: 'obw-editor obw-split-textarea',
-        ref: doc.editorRef as React.Ref<HTMLTextAreaElement>,
-        value: doc.draft,
-        spellCheck: false,
-        autoCapitalize: 'off',
-        autoCorrect: 'off',
-        onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => doc.setDraft(e.target.value),
-        onSelect: doc.onEditorSelect,
-        onKeyUp: doc.onEditorSelect,
-        onMouseUp: doc.onEditorSelect,
-      }),
+      React.createElement('div', { ref: srcScrollRef, className: 'obw-split-scroll' },
+        React.createElement(MarkdownEditor, {
+          ref: editorHandle,
+          value: doc.draft,
+          onChange: doc.setDraft,
+          onSelectionChange: doc.setEditorSelection,
+          className: 'obw-cm-split',
+          onScroll: (ratio) => {
+            const p = prevScrollRef.current
+            if (p) p.scrollTop = ratio * (p.scrollHeight - p.clientHeight)
+          },
+        }),
+      ),
     ),
     React.createElement('div', { className: 'obw-split-pane obw-split-preview' },
-      React.createElement('div', { className: 'obw-split-head' }, '实时预览'),
-      React.createElement('div', { className: 'obw-split-scroll' },
+      React.createElement('div', { className: 'obw-split-head' }, '实时预览（点击标题定位源码）'),
+      React.createElement('div', { ref: prevScrollRef, className: 'obw-split-scroll', onScroll: onPreviewScroll, onClick: previewClick },
         doc.raw
           ? React.createElement('div', { className: 'obw-canvas-inner', style: { maxWidth: '100%' } },
             React.createElement(MarkdownReadingView, { content: preview, vaultId: doc.raw.vaultId, relPath: doc.raw.relPath, handlers: doc.renderHandlers }))

@@ -104,12 +104,15 @@ export const WORKSPACE_CSS = [
   '.obw-editpane { display: flex; flex-direction: column; flex: 1; min-height: 0; }',
   '.obw-edit-toolbar { display: flex; align-items: center; gap: 6px; padding: 7px 10px; border-bottom: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.1)); flex: none; }',
   '.obw-edit-tb-sep { width: 1px; height: 16px; background: var(--dsw-alias-border-l2, rgba(255,255,255,.14)); margin: 0 4px; }',
+  '.obw-cm-host { flex: 1; min-height: 0; overflow: hidden; }',
+  '.obw-cm-host .cm-editor { height: 100%; }',
+  '.obw-cm-host .cm-editor.cm-focused { outline: none; }',
   '.obw-split { display: flex; flex: 1; min-height: 0; }',
   '.obw-split-pane { flex: 1; min-width: 0; display: flex; flex-direction: column; }',
   '.obw-split-pane + .obw-split-pane { border-left: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.12)); }',
   '.obw-split-head { padding: 5px 12px; font-size: 11px; color: var(--dsw-alias-label-tertiary, #8b8f98); border-bottom: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.08)); flex: none; }',
-  '.obw-split-textarea { flex: 1 !important; min-height: 0; }',
-  '.obw-split-scroll { flex: 1; overflow-y: auto; }',
+  '.obw-split-scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }',
+  '.obw-split-scroll .obw-cm-host, .obw-split-scroll .obw-reading-view { flex: 1; min-height: 0; }',
 
   // ── 辅助栏 ──
   '.obw-aside { width: 240px; flex: none; border-left: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.1)); background: var(--dsw-alias-bg-layer-1, #14151a); display: flex; flex-direction: column; min-height: 0; }',
