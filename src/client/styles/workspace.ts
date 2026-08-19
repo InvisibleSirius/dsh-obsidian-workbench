@@ -54,7 +54,7 @@ export const WORKSPACE_CSS = [
   '.obw-nav-scroll { flex: 1; overflow-y: auto; }',
 
   // ── 文档工作区（DocumentWorkspace）──
-  '.obw-doc { display: flex; flex-direction: column; height: 100%; min-width: 0; position: relative; }',
+  '.obw-doc { display: flex; flex-direction: column; height: 100%; min-width: 0; max-width: 100%; position: relative; }',
   '.obw-doc-focus { width: 100% !important; height: 100%; }',
   '.obw-doc-resize { position: absolute; left: -3px; top: 0; bottom: 0; width: 7px; cursor: col-resize; z-index: var(--obw-z-sticky, 30); background: transparent; }',
   '.obw-doc-resize:hover { background: color-mix(in srgb, var(--dsw-alias-brand-primary, #79a9ff) 26%, transparent); }',

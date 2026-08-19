@@ -38,6 +38,14 @@
 - 回归：typecheck PASS；lint PASS；115 PASS、0 FAIL、1 SKIP。
 - 证据：`recovery/interaction-v3/gate4-motion/gate4.json`、`03-proposal.png`、`04-reduced-motion.png`、`05-focus-motion.png`。
 
+## Interaction Architecture V3 — Gate 5（2026-08-19）
+
+- 真实浏览器 viewport：1280×800、1440×900、1680×950、1920×1080。
+- 每尺寸验收 dock/document 边界、Selection Toolbar、More popover、Focus 与 Proposal；`node scripts/dev-gate5-visual.mjs`：28/28 PASS。
+- 视觉复审截图：四尺寸 Toolbar；1280 Focus；1440/1920 Proposal；未见 composer/document overlap、裁切或异常大面积浮层。
+- Gate 5 首轮发现 1440×900 文档内容宽度可超过 dock，加入 `.obw-doc { max-width: 100%; }` 后四尺寸全部通过。
+- 证据：`recovery/interaction-v3/gate5-visual/gate5.json` 与 16 张截图；仅使用隔离 3180、dev proposal 注入与 fixture，不写真实 Vault。
+
 ## rc.1 迁移安全修复 + 生产发布演练（2026-08-18，不发布生产）
 
 环境：同上。隔离 Canary：DSH_HOME=~/.dsh-obw-release-canary，profile=web-migration-canary，端口 3195，

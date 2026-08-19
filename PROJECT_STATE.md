@@ -5,18 +5,18 @@
 ```yaml
 baseline_commit: 12c31be  # fix(layout-v3): reflow conversation and composer around docked workspace
 current_branch: feature/workspace-interaction-v3
-current_phase: Interaction Architecture V3 — Gate 4 complete; Gate 5 is next
+current_phase: Interaction Architecture V3 — Gates 2–5 complete
 phase_status:
   interaction_v3_gate1_layout: done  # 12c31be; geometry and real-size evidence preserved
   interaction_v3_gate2_ai_request: done  # visible intent + hidden Context Bus envelope
   interaction_v3_gate3_layers: done  # unified z tokens, bounded toolbar/popover, Esc/outside dismissal
   interaction_v3_gate4_motion: done  # 80/120/200/240ms, reduced-motion, status/proposal transitions
-  interaction_v3_gate5_visual: pending
-last_completed_gate: Interaction V3 Gate 4
-last_successful_command: typecheck/lint + 115/115 tests + real-browser motion/reduced-motion 12/12
+  interaction_v3_gate5_visual: done  # 4 viewport sizes × toolbar/more/focus/proposal
+last_completed_gate: Interaction V3 Gate 5
+last_successful_command: typecheck/lint/build + 115/115 tests + real-browser visual matrix 28/28
 last_exit_code: 0
 current_blocker: 无
-next_action: commit Gate 4, then complete Gate 5 visual matrix at 1280×800 / 1440×900 / 1680×950 / 1920×1080
+next_action: run final regression/status review, then report Gates 2–5 commits and evidence
 # historical release note: production 3080 was intentionally left untouched
 wip_patch: none
 recovery_audit:
@@ -46,7 +46,15 @@ production_profile_untouched: VERIFIED
 - 新增 `.obw-toast` 承载保存/撤销反馈；层级为 toast=70。Focus 使用 240ms，Toolbar/状态使用 120ms，Proposal 使用 200ms。
 - `prefers-reduced-motion: reduce` 对 grid/dock/toolbar/status/Proposal 关闭 transition/animation，并关闭平滑滚动。
 - 真实浏览器验收：`scripts/dev-gate3-layers.mjs` 12/12 PASS（含 reduced-motion、Focus 240ms）；证据 `recovery/interaction-v3/gate4-motion/gate4.json` 与 5 张截图。
-- 下一步：Gate 5 四种 viewport 的状态矩阵视觉验收。
+## Interaction Architecture V3 — Gate 5（2026-08-19）
+
+- 真实浏览器矩阵：1280×800、1440×900、1680×950、1920×1080；每个尺寸覆盖 dock/document、Selection Toolbar、More、Focus、Proposal。
+- `node scripts/dev-gate5-visual.mjs`：28/28 PASS；检查 viewport/dock/document 无溢出、Toolbar/More 边界、Proposal 35% 高度、motion token。
+- 视觉复审：四尺寸 toolbar 截图与 1280 Focus、1440/1920 Proposal 截图均无 composer/document overlap、裁切或异常大面积浮层。
+- Gate 5 中发现并修复 1440×900 右 dock 内容宽度溢出：`.obw-doc { max-width: 100%; }`。
+- 证据：`recovery/interaction-v3/gate5-visual/gate5.json` 与 16 张截图。
+- Gates 2–5 完成；生产 3080 未触碰，使用隔离 3180、`~/.dsh-obsidian-dev` 与 fixture Vault。
+
 
 ## Interaction Architecture V3 — Gate 2（2026-08-19）
 
