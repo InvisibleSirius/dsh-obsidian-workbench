@@ -21,7 +21,7 @@ The canonical V3 chain starts at `d7e4426` and keeps each gate in its own commit
 4. `41bea51` — `feat(interaction-v3): add motion tokens and reduced-motion support`
 5. `4b3ad71` — `test(interaction-v3): validate visual matrix across viewport sizes`
 
-The active header/selection follow-up branch also contains `1778287` and `ee9d35c`; the latter hardens the envelope with a request id, document-local status/disclosure, cancellable hidden context, and hidden context chips. The latest reselection fix is recorded separately after this review.
+The active header/selection follow-up branch also contains `1778287` and `ee9d35c`; the latter hardens the envelope with a request id, document-local status/disclosure, cancellable hidden context, and hidden context chips. `c81d338` adds deliberate same-text reselection recovery and fixture-readiness polling to the geometry test.
 
 ## Acceptance evidence
 
