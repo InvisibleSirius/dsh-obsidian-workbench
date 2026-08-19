@@ -72,6 +72,8 @@ export interface WorkbenchSnapshot {
   rightOpen: boolean
   leftWidth: number
   rightWidth: number
+  /** Pointer drag state pauses layout transitions. */
+  layoutDragging: boolean
   openNote: OpenNoteRef | null
   readerStack: OpenNoteRef[]
   readerIndex: number
@@ -95,15 +97,22 @@ export interface WorkbenchSnapshot {
 
 const DEFAULT_STATE: WorkbenchState = { activeVaultId: '', writeMode: 'off', maxContextChars: 24000, backupEnabled: true, lastSaveAt: null, lastAiEditAt: null, vaults: [] }
 
+const LS_LEFT_WIDTH = 'obw.leftWidth'
 const LS_RIGHT_WIDTH = 'obw.rightWidth'
 const LS_DOC_MODE = 'obw.docMode'
 
-function storedRightWidth(): number {
+function storedWidth(key: string, min: number, max: number, fallback: number): number {
   try {
-    const v = Number(localStorage.getItem(LS_RIGHT_WIDTH))
-    if (Number.isFinite(v) && v >= 520 && v <= 1400) return v
+    const v = Number(localStorage.getItem(key))
+    if (Number.isFinite(v) && v >= min && v <= max) return v
   } catch { /* 忽略 */ }
-  return 560
+  return fallback
+}
+function storedLeftWidth(): number {
+  return storedWidth(LS_LEFT_WIDTH, 280, 300, 300)
+}
+function storedRightWidth(): number {
+  return storedWidth(LS_RIGHT_WIDTH, 560, 760, 560)
 }
 function storedDocMode(): 'view' | 'edit' | 'split' {
   try {
@@ -118,8 +127,9 @@ let snapshot: WorkbenchSnapshot = {
   stateError: '',
   leftOpen: false,
   rightOpen: false,
-  leftWidth: 300,
+  leftWidth: storedLeftWidth(),
   rightWidth: storedRightWidth(),
+  layoutDragging: false,
   openNote: null,
   readerStack: [],
   readerIndex: -1,
@@ -191,14 +201,23 @@ export function toggleRight(force?: boolean): void {
 }
 
 export function setLeftWidth(width: number): void {
-  snapshot = { ...snapshot, leftWidth: Math.min(Math.max(width, 220), 640) }
+  const w = Math.min(Math.max(width, 280), 300)
+  snapshot = { ...snapshot, leftWidth: w }
+  try { localStorage.setItem(LS_LEFT_WIDTH, String(w)) } catch { /* 忽略 */ }
   emit()
 }
 
 export function setRightWidth(width: number): void {
-  const w = Math.min(Math.max(width, 520), 1400)
+  const w = Math.min(Math.max(width, 560), 760)
   snapshot = { ...snapshot, rightWidth: w }
   try { localStorage.setItem(LS_RIGHT_WIDTH, String(w)) } catch { /* 忽略 */ }
+  emit()
+}
+
+/** Pause dock transitions while a panel edge follows the pointer. */
+export function setLayoutDragging(dragging: boolean): void {
+  if (snapshot.layoutDragging === dragging) return
+  snapshot = { ...snapshot, layoutDragging: dragging }
   emit()
 }
 
