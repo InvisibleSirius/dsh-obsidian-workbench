@@ -18,6 +18,7 @@
  * 日志/证据：recovery/gate4-evidence/
  */
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync, readFileSync, appendFileSync, openSync, closeSync } from 'node:fs'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
@@ -47,6 +48,7 @@ let ws
 let msgId = 0
 const pending = new Map()
 const consoleMessages = []
+let fixtureBaseline = null
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -83,7 +85,11 @@ async function checkPortOwner(port) {
 async function startServers() {
   const owner = await checkPortOwner(PORT)
   if (owner.running === true) {
-    if (!owner.cmdline.includes(ISOLATED_HOME) && !owner.cmdline.includes('.dsh-obsidian-dev')) {
+    const state = await httpGet(DEV_URL + 'obsidian-workbench/state')
+    const fixturePath = join(ROOT, 'fixtures', 'vault-editor')
+    const isolatedState = state.status === 200 && state.body.includes(fixturePath) && state.body.includes('"activeVaultId":"' + VAULT_ID + '"') && state.body.includes('"allowWrite":true')
+    const knownDevProcess = owner.cmdline.includes('--profile obsidian-dev') && owner.cmdline.includes('--port ' + PORT)
+    if (!owner.cmdline.includes(ISOLATED_HOME) && !owner.cmdline.includes('.dsh-obsidian-dev') && !(isolatedState && knownDevProcess)) {
       throw new Error('端口 3180 被身份不明进程占用：' + owner.cmdline.slice(0, 200))
     }
     console.log('[gate4] 复用隔离测试进程 3180 (pid ' + owner.pid + ')')
@@ -216,44 +222,76 @@ async function api(path, opts) {
   return { status: r.status, body: await r.json().catch(() => null) }
 }
 
-/** React 兼容 textarea 选区：select + mouseup + keyup 三连（仅 setSelectionRange 不触发 React onSelect）。 */
-const SELECT_EVENTS = `
-  const r = ta.getBoundingClientRect()
-  ta.dispatchEvent(new Event('select', { bubbles: true }))
-  ta.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, clientX: r.left + 5, clientY: r.top + 5, button: 0 }))
-  ta.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, cancelable: true, key: 'Shift' }))
-`
-
+/** CodeMirror contenteditable 选区：按文本节点建立 Range，触发真实 selectionchange/mouseup。 */
 async function selectInEditor(text) {
-  return evalJs(`(() => {
-    const ta = document.querySelector('.obw-drawer-right textarea.obw-editor')
-    if (!ta) return false
-    const idx = ta.value.indexOf(${JSON.stringify(text)})
+  const geometry = await evalJs(`(() => {
+    const root = document.querySelector('.obw-drawer-right .obw-cm-host .cm-content')
+    if (!root || root.getAttribute('contenteditable') !== 'true') return false
+    const lines = [...root.querySelectorAll('.cm-line')]
+    const entries = []
+    let full = ''
+    for (let li = 0; li < lines.length; li += 1) {
+      const line = lines[li]
+      const nodes = []
+      const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT)
+      let node
+      while ((node = walker.nextNode())) nodes.push(node)
+      const lineText = nodes.map((n) => n.nodeValue || '').join('')
+      entries.push({ start: full.length, lineText, nodes })
+      full += lineText + (li < lines.length - 1 ? '\\n' : '')
+    }
+    const idx = full.indexOf(${JSON.stringify(text)})
     if (idx < 0) return false
-    ta.focus()
-    ta.setSelectionRange(idx, idx + ${text.length})
-    ${SELECT_EVENTS}
-    return ta.selectionStart === idx && ta.selectionEnd === idx + ${text.length}
+    const point = (offset) => {
+      for (const entry of entries) {
+        const lineEnd = entry.start + entry.lineText.length
+        if (offset <= lineEnd) {
+          let cursor = entry.start
+          for (const n of entry.nodes) {
+            const end = cursor + (n.nodeValue || '').length
+            if (offset <= end) return { node: n, offset: Math.max(0, offset - cursor) }
+            cursor = end
+          }
+        }
+      }
+      const last = entries[entries.length - 1]?.nodes.at(-1)
+      return last ? { node: last, offset: (last.nodeValue || '').length } : null
+    }
+    const start = point(idx)
+    const end = point(idx + ${text.length})
+    if (!start || !end) return false
+    root.focus()
+    const startRange = document.createRange(); startRange.setStart(start.node, start.offset); startRange.collapse(true)
+    const endRange = document.createRange(); endRange.setStart(end.node, end.offset); endRange.collapse(true)
+    return { start: startRange.getBoundingClientRect().toJSON(), end: endRange.getBoundingClientRect().toJSON() }
   })()`)
+  if (!geometry) return false
+  const yStart = geometry.start.top + geometry.start.height / 2
+  const yEnd = geometry.end.top + geometry.end.height / 2
+  const xEnd = Math.max(geometry.end.left - 1, geometry.end.left)
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: geometry.start.left + 1, y: yStart, button: 'left', buttons: 1, clickCount: 1 })
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: xEnd, y: yEnd, button: 'none', buttons: 1 })
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: xEnd, y: yEnd, button: 'left', buttons: 0, clickCount: 1 })
+  return evalJs(`(() => { const sel = window.getSelection(); const range = sel && sel.rangeCount ? sel.getRangeAt(0) : null; return { selected: sel ? sel.toString() : '', rect: range ? range.getBoundingClientRect().toJSON() : null } })()`)
 }
 
 /** composer 状态：draft 内容 + 发送按钮是否可用。 */
 async function composerState() {
   return evalJs(`(() => {
-    const ta = document.querySelector('textarea.uV2eYG_input')
-    const b = document.querySelector('button.uV2eYG_primary')
+    const ta = [...document.querySelectorAll('textarea')].find((e) => !e.closest('.obw-drawer'))
+    const b = [...document.querySelectorAll('button')].find((e) => /^(发送|Send|提交)/i.test((e.getAttribute('aria-label') || e.title || e.textContent || '').trim()))
     return { draft: ta ? ta.value : '', sendOk: !!b && !b.disabled, sendPresent: !!b }
   })()`)
 }
 
-/** 等待历史中 turn/end 数 >= minTurnEnds 且 composer 回到空闲（可发送）状态。 */
+/** 等待历史中 turn/end 数 >= minTurnEnds 且 composer 回到空闲状态。空草稿时发送按钮本来就会禁用。 */
 async function waitTurnIdle(sessionId, minTurnEnds, timeoutMs = 120000) {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
     const h = await evalJs(historyExpr(sessionId))
     const turnEnds = (h.types || []).filter((t) => t === 'turn/end').length
     const c = await composerState()
-    if (turnEnds >= minTurnEnds && c.sendOk) return true
+    if (turnEnds >= minTurnEnds && c.sendPresent && !c.draft) return true
     await sleep(1500)
   }
   return false
@@ -273,23 +311,44 @@ async function waitProposeCalls(sessionId, n, timeoutMs) {
 
 /** 执行一轮 AI 操作：选区 → 点击操作 → 等 draft 填充 → 发送 → 等 propose_edit 调用数 +1 → 等 Proposal 卡。 */
 async function runAiRound(sessionId, expectedCalls) {
-  const state = { selected: false, draftFilled: false, sent: false, toolOk: false, proposalOk: false, history: null }
-  state.selected = await selectInEditor(OLD_TEXT)
+  const state = { selected: false, selection: null, toolbar: null, more: false, closedByEsc: false, closedByOutside: false, draftFilled: false, sent: false, toolOk: false, proposalOk: false, history: null }
+  state.selection = await selectInEditor(OLD_TEXT)
+  state.selected = !!state.selection && state.selection.selected === OLD_TEXT
   await sleep(400)
-  await clickByText('.obw-drawer-right .obw-ai-btn', '改写')
+  state.toolbar = await evalJs(`(() => {
+    const el = document.querySelector('.obw-ai-toolbar[role="toolbar"]')
+    if (!el) return null
+    const r = el.getBoundingClientRect()
+    const cs = getComputedStyle(el)
+    return { visible: r.width > 0 && r.height > 0, rect: { top: r.top, left: r.left, width: r.width, height: r.height }, position: cs.position, source: el.dataset.selectionSource || '', label: el.textContent.slice(0, 80), buttons: [...el.querySelectorAll('button[data-ai-operation]')].map((b) => ({ op: b.dataset.aiOperation, disabled: b.disabled })) }
+  })()`)
+  await realClick('document.querySelector(".obw-ai-more-toggle")')
+  state.more = !!(await waitFor("!!document.querySelector('.obw-ai-toolbar [role=menu]')", 2000))
+  if (state.more) state.toolbarMoreShot = await screenshot('00-selection-toolbar-more.png')
+  await evalJs("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); true")
+  await sleep(100)
+  state.closedByEsc = !(await evalJs("!!document.querySelector('.obw-ai-toolbar')"))
+  state.selection = await selectInEditor(OLD_TEXT)
+  await sleep(350)
+  await evalJs("document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 2, clientY: 2 })); true")
+  await sleep(100)
+  state.closedByOutside = !(await evalJs("!!document.querySelector('.obw-ai-toolbar')"))
+  state.selection = await selectInEditor(OLD_TEXT)
+  await sleep(350)
+  await clickByText('.obw-ai-toolbar [data-ai-operation="改写"]', '改写')
   const draftText = await waitFor(`(() => {
-    const ta = document.querySelector('textarea.uV2eYG_input')
+    const ta = [...document.querySelectorAll('textarea')].find((e) => !e.closest('.obw-drawer'))
     return ta && ta.value.includes('obsidian_propose_edit') ? ta.value : null
   })()`, 8000)
   state.draftFilled = !!draftText
   // 等发送按钮可用后点击
   const sendReady = await waitFor(`(() => {
-    const b = document.querySelector('button.uV2eYG_primary')
+    const b = [...document.querySelectorAll('button')].find((e) => /^(发送|Send|提交)/i.test((e.getAttribute('aria-label') || e.title || e.textContent || '').trim()))
     return b && !b.disabled ? true : null
   })()`, 15000)
   if (sendReady) {
     state.sent = await evalJs(`(() => {
-      const b = document.querySelector('button.uV2eYG_primary')
+      const b = [...document.querySelectorAll('button')].find((e) => /^(发送|Send|提交)/i.test((e.getAttribute('aria-label') || e.title || e.textContent || '').trim()))
       if (!b || b.disabled) return false
       const r = b.getBoundingClientRect()
       for (const t of ['mousedown', 'mouseup', 'click']) b.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, clientX: r.left + 10, clientY: r.top + 10, button: 0 }))
@@ -299,12 +358,13 @@ async function runAiRound(sessionId, expectedCalls) {
   const h = await waitProposeCalls(sessionId, expectedCalls, ANSWER_WAIT_MS)
   state.toolOk = !!h
   if (h) state.history = h
-  const proposal = await waitFor("!!document.querySelector('.obw-drawer-right .obw-proposal')", 30000)
+  const proposal = await waitFor("!!document.querySelector('.obw-proposal')", 30000)
   state.proposalOk = !!proposal
   return state
 }
 
 const readNote = () => readFileSync(FIXTURE, 'utf8')
+const sha256 = (text) => createHash('sha256').update(text, 'utf8').digest('hex')
 
 /** session.history 拉取（浏览器内 fetch，走 RPC 信封）。 */
 function historyExpr(sessionId) {
@@ -339,12 +399,16 @@ function historyExpr(sessionId) {
 }
 
 async function run() {
+  fixtureBaseline = readNote()
   const results = []
   const check = (name, ok, detail = '') => {
     results.push({ name, ok, detail })
     console.log((ok ? 'PASS' : 'FAIL') + ' ' + name + (detail ? ' — ' + detail : ''))
   }
-  const evidence = {}
+  const evidence = {
+    runtime: { url: DEV_URL, port: PORT, isolatedHome: ISOLATED_HOME, fixture: FIXTURE, notePath: NOTE_PATH },
+    diskHashBefore: sha256(fixtureBaseline ?? ''),
+  }
   mkdirSync(EVIDENCE_DIR, { recursive: true })
 
   await startServers()
@@ -376,36 +440,39 @@ async function run() {
   await sleep(600)
   check('左抽屉打开', !!(await evalJs("!!document.querySelector('.obw-drawer-left')")))
   const opened = await evalJs(`(() => {
-    const el = [...document.querySelectorAll('.obw-drawer-left .obw-row.obw-file')].find((e) => (e.getAttribute('title') || '') === ${JSON.stringify(NOTE_PATH)})
+    const el = [...document.querySelectorAll('.obw-drawer-left .obw-nav-file')].find((e) => (e.getAttribute('title') || '').split(' · ')[0] === ${JSON.stringify(NOTE_PATH)})
     if (el) { el.click(); return true } return false
   })()`)
   check('打开笔记 ' + NOTE_PATH, !!opened)
   await waitFor("!!document.querySelector('.obw-drawer-right')", 8000)
   const editReady = await waitFor(`(() => {
-    const tabs = [...document.querySelectorAll('.obw-drawer-right .obw-tab')]
+    const tabs = [...document.querySelectorAll('.obw-drawer-right .obw-mode-item')]
     const ed = tabs.find((t) => (t.textContent || '').trim() === '编辑')
     return ed && !ed.disabled ? true : null
   })()`, 8000)
   if (editReady) {
-    await clickByText('.obw-drawer-right .obw-tab', '编辑')
+    await clickByText('.obw-drawer-right .obw-mode-item', '编辑')
   } else {
     // 诊断：编辑按钮为什么不可用
     const diag = await evalJs(`(() => {
-      const tabs = [...document.querySelectorAll('.obw-drawer-right .obw-tab')]
+      const tabs = [...document.querySelectorAll('.obw-drawer-right .obw-mode-item')]
       const ed = tabs.find((t) => (t.textContent || '').trim() === '编辑')
       return ed ? { disabled: ed.disabled, title: ed.title } : { missing: true }
     })()`)
     console.log('DEBUG 编辑 tab:', JSON.stringify(diag))
   }
-  check('编辑模式 textarea 出现', !!(await waitFor("!!document.querySelector('.obw-drawer-right textarea.obw-editor')", 5000)))
+  check('编辑模式 CodeMirror 出现且无 legacy textarea', !!(await waitFor("!!document.querySelector('.obw-drawer-right .obw-cm-host .cm-editor') && !!document.querySelector('.obw-drawer-right .obw-cm-host .cm-content[contenteditable=true]') && !document.querySelector('.obw-drawer-right textarea.obw-editor')", 5000)))
 
   // 磁盘基线
-  const before = readNote()
+  const before = fixtureBaseline ?? readNote()
   check('磁盘基线含 OLD_TEXT', before.includes(OLD_TEXT))
 
-  // 4. textarea 选区 + 5. 点击「改写」→ 6. 发送 → 7. 指令入 history → 8. 模型调用 propose_edit（第一轮）
+  // 4. CodeMirror 选区 + 浮动工具栏 + 5. 点击「改写」→ 6. 发送 → 7. 指令入 history → 8. 模型调用 propose_edit（第一轮）
   const round1 = await runAiRound(sessionId, 1)
-  check('textarea 选中 OLD_TEXT', !!round1.selected)
+  check('CodeMirror 选中 OLD_TEXT', !!round1.selected)
+  check('浮动 AI 工具栏可见且定位在视口', !!round1.toolbar?.visible && round1.toolbar.position === 'fixed' && round1.toolbar.rect.top >= 0 && round1.toolbar.rect.left >= 0, JSON.stringify(round1.toolbar).slice(0, 500))
+  check('工具栏包含询问/改写/更多操作', ['询问', '改写', '更多'].every((op) => (round1.toolbar?.buttons || []).some((b) => b.op === op)))
+  check('更多菜单可展开且 Esc/外部点击关闭', round1.more && round1.closedByEsc && round1.closedByOutside)
   check('「改写」指令填入 composer（含 obsidian_propose_edit 要求）', !!round1.draftFilled)
   check('点击发送（第一轮）', !!round1.sent)
   const user1 = (round1.history?.userMessages || []).some((m) => m.text.includes('obsidian_propose_edit'))
@@ -419,23 +486,30 @@ async function run() {
   }
 
   // 9. Proposal 出现在 UI（Diff 卡），且磁盘未变
-  const proposalShown = await waitFor("!!document.querySelector('.obw-drawer-right .obw-proposal')", 30000)
+  const proposalShown = await waitFor("!!document.querySelector('.obw-proposal')", 30000)
   check('Proposal Diff 卡出现', !!proposalShown)
   const diffOk = await evalJs(`(() => {
-    const p = document.querySelector('.obw-drawer-right .obw-proposal')
+    const p = document.querySelector('.obw-proposal')
     if (!p) return false
     return p.querySelectorAll('.obw-diff-line.obw-diff-del').length > 0 && p.querySelectorAll('.obw-diff-line.obw-diff-add').length > 0
   })()`)
   check('Diff 显示（删除行 + 新增行）', !!diffOk)
+  const compactOk = await evalJs(`(() => {
+    const p = document.querySelector('.obw-proposal.obw-proposal-compact')
+    return !!p && !!p.querySelector('.obw-proposal-details') && !!p.querySelector('[data-proposal-action="accept"]') && !!p.querySelector('[data-proposal-action="reject"]') && !!p.querySelector('[data-proposal-action="regenerate"]')
+  })()`)
+  check('Proposal 为紧凑审查面板（Diff + 可展开原文 + 三操作）', !!compactOk)
   const diskDuringProposal = readNote() === before
   check('Proposal 创建时磁盘未变', diskDuringProposal)
+  evidence.diskHashAfterProposal = sha256(readNote())
   evidence['01-proposal-diff'] = await screenshot('01-proposal-diff.png')
 
   // 10. 拒绝：磁盘不变
-  await clickByText('.obw-drawer-right .obw-proposal button', '拒绝')
+  await clickByText('.obw-proposal button', '拒绝')
   await sleep(800)
-  check('拒绝后 UI 卡片消失', !(await evalJs("!!document.querySelector('.obw-drawer-right .obw-proposal')")))
+  check('拒绝后 UI 卡片消失', !(await evalJs("!!document.querySelector('.obw-proposal')")))
   check('拒绝后磁盘不变', readNote() === before)
+  evidence.diskHashAfterReject = sha256(readNote())
   evidence['02-after-reject'] = await screenshot('02-after-reject.png')
 
   // 11. 等第一轮 turn 完全结束（composer 回到可发送）→ 再生成一条建议（第二轮真实调用）
@@ -445,13 +519,14 @@ async function run() {
 
   // 12. 接受：磁盘变化（等第二轮 turn 结束后再操作，避免按钮被流式状态禁用）
   await waitTurnIdle(sessionId, 2)
-  await clickByText('.obw-drawer-right .obw-proposal button', '接受')
+  await clickByText('.obw-proposal button', '接受')
   let changed = false
   for (let i = 0; i < 30; i += 1) {
     if (readNote() !== before) { changed = true; break }
     await sleep(600)
   }
   check('接受后磁盘变化', changed)
+  evidence.diskHashAfterAccept = sha256(readNote())
   evidence.acceptedContent = readNote().slice(0, 300)
   evidence['03-after-accept'] = await screenshot('03-after-accept.png')
 
@@ -468,6 +543,7 @@ async function run() {
     await sleep(600)
   }
   check('撤销后磁盘恢复修改前内容', restored)
+  evidence.diskHashAfterUndo = sha256(readNote())
   evidence['04-after-undo'] = await screenshot('04-after-undo.png')
 
   // 14. 等第二轮 turn 结束 → 生成第三条建议 → 外部修改文件 → 接受 → expectedHash 冲突拒绝
@@ -482,18 +558,21 @@ async function run() {
   await waitTurnIdle(sessionId, 3) // 等第三轮 turn 完全结束，接受按钮可用
   await sleep(1000) // file-state 轮询（4s）发现外部变化前的缓冲区
 
-  await clickByText('.obw-drawer-right .obw-proposal button', '接受')
+  await clickByText('.obw-proposal button', '接受')
   await sleep(2500)
-  const conflictToast = await evalJs(`(() => {
-    const els = [...document.querySelectorAll('body *')]
-    return els.some((e) => /应用冲突/.test(e.textContent || '') && (e.textContent || '').length < 200)
+  const conflictUi = await evalJs(`(() => {
+    const toast = [...document.querySelectorAll('body *')].some((e) => /应用冲突/.test(e.textContent || '') && (e.textContent || '').length < 200)
+    const banner = [...document.querySelectorAll('.obw-banner-warn')].some((e) => /外部.*修改/.test(e.textContent || ''))
+    const proposalStillPending = !!document.querySelector('.obw-proposal')
+    return { toast, banner, proposalStillPending }
   })()`)
-  check('expectedHash 不匹配 → 接受被拒（冲突提示）', !!conflictToast)
+  check('expectedHash 不匹配 → 接受被拒（冲突提示/外部修改横幅）', !!(conflictUi?.toast || conflictUi?.banner) && !!conflictUi?.proposalStillPending, JSON.stringify(conflictUi))
   check('冲突时磁盘未被覆盖', readNote() === external)
+  evidence.diskHashAfterConflict = sha256(readNote())
   evidence['05-conflict'] = await screenshot('05-conflict.png')
 
   // 15. 清理：拒绝残留 Proposal；恢复 fixture 内容
-  await clickByText('.obw-drawer-right .obw-proposal button', '拒绝')
+  await clickByText('.obw-proposal button', '拒绝')
   writeFileSync(FIXTURE, before, 'utf8')
   await sleep(800)
   check('fixture 已还原为基线内容', readNote() === before)
@@ -517,6 +596,9 @@ try {
   console.error('[gate4] 致命错误: ' + (err && err.stack || err))
   process.exitCode = 1
 } finally {
+  if (fixtureBaseline !== null) {
+    try { writeFileSync(FIXTURE, fixtureBaseline, 'utf8') } catch (err) { console.error('[gate4] 无法还原 fixture：' + err) }
+  }
   for (const { proc, name } of started) {
     if (proc.exitCode !== null) continue
     console.log('[gate4] 关闭本次启动的 ' + name + ' (pid ' + proc.pid + ')')

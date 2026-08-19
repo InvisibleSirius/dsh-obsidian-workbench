@@ -149,6 +149,11 @@ export function DocumentHeader(props: { doc: NoteDocument; snap: WorkbenchSnapsh
     ),
     React.createElement('div', { className: 'obw-docbar-end' },
       React.createElement(IconBtn, {
+        title: '询问当前笔记',
+        disabled: !raw,
+        onClick: () => doc.askNote(),
+      }, React.createElement(IconBot, { size: 15 })),
+      React.createElement(IconBtn, {
         title: (snap.asideOpen ? '收起' : '展开') + '辅助栏（目录 / 反向链接 / 属性）',
         active: snap.asideOpen,
         onClick: () => toggleAside(),

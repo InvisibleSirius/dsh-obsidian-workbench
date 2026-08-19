@@ -116,14 +116,7 @@ export const CSS = [
   '.obw-conflict { margin: 8px 10px; border: 1px solid rgba(255,134,134,.45); border-radius: 10px; padding: 8px 10px; font-size: 12px; background: rgba(255,134,134,.08); }',
   '.obw-conflict-actions { display: flex; gap: 8px; margin-top: 6px; flex-wrap: wrap; }',
   '.obw-conflict-pre { max-height: 180px; overflow: auto; margin: 8px 0 0; padding: 8px; border-radius: 8px; background: rgba(0,0,0,.25); font-family: ui-monospace, Menlo, monospace; font-size: 11px; white-space: pre-wrap; }',
-  // Phase 3：AI 操作菜单 + 建议卡片 + Diff
-  '.obw-ai-menu { margin: 0 10px; border: 1px solid var(--dsw-alias-brand-primary, rgba(121,169,255,.4)); border-radius: 10px; padding: 8px 10px; background: rgba(121,169,255,.06); }',
-  '.obw-ai-menu-title { font-size: 11px; font-weight: 600; color: var(--dsw-alias-brand-primary, #79a9ff); margin-bottom: 6px; }',
-  '.obw-ai-menu-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }',
-  '.obw-ai-btn { border-color: var(--dsw-alias-brand-primary, rgba(121,169,255,.4)) !important; }',
-  '.obw-ai-warn { margin-top: 6px; font-size: 11px; color: var(--dsw-alias-state-warn-primary, #d29922); }',
-  '.obw-ai-custom { display: inline-flex; gap: 6px; align-items: center; flex: 1; min-width: 180px; }',
-  '.obw-ai-custom-input { flex: 1; min-width: 120px; }',
+  // AI Proposal 兼容卡片基础样式（紧凑审查样式在 workspace.ts）
   '.obw-proposals { margin: 0 10px; display: flex; flex-direction: column; gap: 8px; }',
   '.obw-proposal { border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.18)); border-radius: 10px; padding: 8px 10px; background: var(--dsw-alias-bg-layer-2, #20222a); }',
   '.obw-proposal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }',

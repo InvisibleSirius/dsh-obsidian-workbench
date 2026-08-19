@@ -1,35 +1,98 @@
 /**
- * DocumentWorkspace：文档工作区（Gate 2A/2C/2D）。
+ * DocumentWorkspace：文档工作区（Gate 2—5）。
  * - Docked：内嵌在右侧工作区，可拖拽调宽；Focus：全屏悬浮文档画布，Esc 退出。
- * - 顶部文档栏 DocumentHeader + 正文画布 +（可选）右侧辅助栏（目录/反链/属性）。
- * - view / edit / split 三模式由 store.docMode 驱动；编辑区沿用 textarea（Gate 3 换 CodeMirror）。
+ * - 顶部文档栏 + 正文画布 +（可选）右侧辅助栏（目录/反链/属性）。
+ * - view / edit / split 三模式由 store.docMode 驱动；编辑区使用 CodeMirror 6。
+ * - 阅读/编辑选区共用浮动 AI 工具栏；Proposal 以紧凑审查面板显示。
  */
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { useSyncExternalStore } from 'react'
 import { getSnapshot, subscribe, setRightWidth, setAsideTab, toggleAside, setFocused } from '../store.js'
-import { useNoteDocument, AI_OPERATIONS, computeDiff } from './useNoteDocument.js'
+import { useNoteDocument, computeDiff } from './useNoteDocument.js'
 import { DocumentHeader } from './DocumentHeader.js'
 import { OutlinePanel } from './OutlinePanel.js'
 import { BacklinksPanel } from './BacklinksPanel.js'
 import { PropertiesTab } from './PropertiesTab.js'
 import { MarkdownReadingView } from './MarkdownReadingView.js'
 import MarkdownEditor, { MarkdownEditorHandle } from './MarkdownEditor.js'
+import { AiSelectionToolbar } from './AiSelectionToolbar.js'
+import type { ToolbarRect } from './AiSelectionToolbar.js'
 import type { ProposalView } from '../api.js'
+import type { NoteRawData } from '../api.js'
 
 /** 画布最大宽度（阅读舒适度）。 */
 const CANVAS_MAX = 820
 
-/** 阅读画布：正文居中 + 滚动 + 标题锚点。 */
-function ReadingCanvas(props: { doc: ReturnType<typeof useNoteDocument> }): React.ReactElement {
+export type SelectionAnchor = {
+  text: string
+  line: number
+  rect: ToolbarRect
+  source: 'reading' | 'editing' | 'split'
+}
+
+type SelectionGeometry = Omit<SelectionAnchor, 'source'>
+
+/** 将 DOM 可见选区映射回原始 Markdown；优先使用逐字匹配，避免 Proposal old_text 漂移。 */
+function readWindowSelection(raw: NoteRawData | null, canvas: HTMLElement | null): SelectionGeometry | null {
+  if (!raw || !canvas) return null
+  const selection = window.getSelection()
+  if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return null
+  const range = selection.getRangeAt(0)
+  if (!canvas.contains(range.commonAncestorContainer)) return null
+  const visible = selection.toString()
+  const trimmed = visible.trim()
+  if (!trimmed) return null
+  const text = raw.content.includes(visible)
+    ? visible
+    : raw.content.includes(trimmed)
+      ? trimmed
+      : trimmed
+  const index = raw.content.indexOf(text)
+  const rect = range.getBoundingClientRect()
+  if (!rect || (!rect.width && !rect.height)) return null
+  return {
+    text,
+    line: index >= 0 ? raw.content.slice(0, index).split('\n').length : 1,
+    rect: { top: rect.top, left: rect.left + rect.width / 2, height: Math.max(1, rect.height) },
+  }
+}
+
+/** 阅读画布：正文居中 + 滚动 + 标题锚点；选区锚点由 Workspace 统一管理。 */
+function ReadingCanvas(props: { doc: ReturnType<typeof useNoteDocument>; onSelection(anchor: SelectionGeometry | null): void }): React.ReactElement {
   const { doc } = props
+  const canvasRef = useRef<HTMLDivElement | null>(null)
+
+  const captureSelection = useCallback((): void => {
+    const next = readWindowSelection(doc.raw, canvasRef.current)
+    if (!next) {
+      props.onSelection(null)
+      return
+    }
+    doc.setSelectionTextExternal(next.text)
+    props.onSelection(next)
+  }, [doc.raw, doc.setSelectionTextExternal, props.onSelection])
+
+  useEffect(() => {
+    props.onSelection(null)
+  }, [doc.raw?.contentHash, doc.openNote?.relPath, props.onSelection])
+
+  useEffect(() => {
+    const updatePosition = (): void => {
+      if (window.getSelection()?.isCollapsed === false) captureSelection()
+    }
+    window.addEventListener('resize', updatePosition)
+    return () => window.removeEventListener('resize', updatePosition)
+  }, [captureSelection])
+
   return React.createElement('div', {
     className: 'obw-canvas',
-    ref: doc.scrollRef,
-    onMouseUp: () => {
-      const selection = window.getSelection()
-      const selected = selection ? selection.toString().trim() : ''
-      if (selected) props.doc.setSelectionTextExternal?.(selected)
+    ref: (el: HTMLDivElement | null) => {
+      canvasRef.current = el
+      doc.scrollRef.current = el
     },
+    onMouseUp: () => window.setTimeout(captureSelection, 0),
+    onKeyUp: captureSelection,
+    onScroll: captureSelection,
   },
     doc.loading ? React.createElement('div', { className: 'obw-canvas-state' }, '读取中…')
       : doc.err ? React.createElement('div', { className: 'obw-canvas-state obw-canvas-error' }, doc.err)
@@ -44,10 +107,54 @@ function ReadingCanvas(props: { doc: ReturnType<typeof useNoteDocument> }): Reac
   )
 }
 
-/** 编辑画布：CodeMirror（Gate 3）。 */
-function EditCanvas(props: { doc: ReturnType<typeof useNoteDocument> }): React.ReactElement {
-  const { doc } = props
-  const editorHandle = useRef<MarkdownEditorHandle | null>(null)
+/** 编辑画布：CodeMirror 选区回传给 Workspace 顶层工具栏。 */
+function EditCanvas(props: { doc: ReturnType<typeof useNoteDocument>; editorHandle: React.RefObject<MarkdownEditorHandle | null>; selectionAnchor: SelectionAnchor | null; onSelection(anchor: SelectionGeometry | null): void }): React.ReactElement {
+  const { doc, editorHandle } = props
+  const selectionRef = useRef<SelectionGeometry | null>(null)
+
+  useEffect(() => {
+    if (!props.selectionAnchor || props.selectionAnchor.source !== 'editing') selectionRef.current = null
+  }, [props.selectionAnchor])
+
+  const clearSelection = useCallback((): void => {
+    selectionRef.current = null
+    props.onSelection(null)
+  }, [props.onSelection])
+
+  const captureEditorSelection = useCallback((start: number, end: number): void => {
+    const current = editorHandle.current?.getSelection()
+    const actualStart = current?.from ?? start
+    const actualEnd = current?.to ?? end
+    const text = current?.text ?? doc.draft.slice(actualStart, actualEnd)
+    doc.setEditorSelection(actualStart, actualEnd)
+    if (actualEnd <= actualStart || !text.trim()) {
+      clearSelection()
+      return
+    }
+    window.requestAnimationFrame(() => {
+      const rect = editorHandle.current?.getSelectionRect()
+      if (!rect) return
+      const next = { text, line: doc.draft.slice(0, actualStart).split('\n').length, rect }
+      selectionRef.current = next
+      doc.setSelectionTextExternal(text)
+      props.onSelection(next)
+    })
+  }, [doc, editorHandle, clearSelection, props.onSelection])
+
+  const refreshEditorToolbarPosition = useCallback((): void => {
+    if (!selectionRef.current) return
+    const rect = editorHandle.current?.getSelectionRect()
+    if (rect) {
+      selectionRef.current = { ...selectionRef.current, rect }
+      props.onSelection(selectionRef.current)
+    }
+  }, [editorHandle, props.onSelection])
+
+  useEffect(() => {
+    window.addEventListener('resize', refreshEditorToolbarPosition)
+    return () => window.removeEventListener('resize', refreshEditorToolbarPosition)
+  }, [refreshEditorToolbarPosition])
+
   return React.createElement('div', { className: 'obw-editpane' },
     React.createElement(EditToolbar, { doc, handle: editorHandle }),
     doc.external && React.createElement('div', { className: 'obw-banner-warn' },
@@ -63,27 +170,12 @@ function EditCanvas(props: { doc: ReturnType<typeof useNoteDocument> }): React.R
         React.createElement('button', { className: 'obw-tb-btn obw-tb-btn-text', onClick: () => doc.setConflict(null) }, '取消'),
       ),
     ),
-    // AI 选区菜单（编辑模式，Gate 4 改为浮动工具栏）
-    doc.hasSelection && React.createElement('div', { className: 'obw-ai-menu' },
-      React.createElement('div', { className: 'obw-ai-menu-title' }, 'AI 操作（' + doc.selectedText().length + ' 字符）'),
-      React.createElement('div', { className: 'obw-ai-menu-actions' },
-        AI_OPERATIONS.map((op) => op === '自定义指令'
-          ? React.createElement('span', { key: op, className: 'obw-ai-custom' },
-            React.createElement('input', { className: 'obw-input obw-ai-custom-input', value: doc.customOp, placeholder: '自定义指令…', onChange: (e) => doc.setCustomOp(e.target.value) }),
-            React.createElement('button', { className: 'obw-tb-btn obw-tb-btn-text', onClick: doc.runCustom }, '执行'))
-          : React.createElement('button', { key: op, className: 'obw-tb-btn obw-tb-btn-text obw-ai-btn', onClick: () => (op === '询问' ? doc.askSelection() : doc.runAiOperation(op)) }, op)),
-      ),
-      doc.dirty && React.createElement('div', { className: 'obw-ai-warn' }, '⚠ 有未保存修改：AI 操作将拒绝执行，请先保存或取消修改。'),
-    ),
-    // Proposal 卡片
-    doc.proposals.length > 0 && React.createElement('div', { className: 'obw-proposals' },
-      doc.proposals.map((p) => React.createElement(ProposalCard, { key: p.proposalId, p, accepted: doc.acceptingId === p.proposalId, onAccept: () => doc.doAccept(p), onReject: () => doc.doReject(p), onRegen: () => doc.doRegenerate(p) })),
-    ),
     React.createElement(MarkdownEditor, {
       ref: editorHandle,
       value: doc.draft,
       onChange: doc.setDraft,
-      onSelectionChange: doc.setEditorSelection,
+      onSelectionChange: captureEditorSelection,
+      onScroll: refreshEditorToolbarPosition,
       className: 'obw-cm-edit',
     }),
   )
@@ -103,44 +195,130 @@ function EditToolbar(props: { doc: ReturnType<typeof useNoteDocument>; handle: R
   )
 }
 
+/**
+ * 紧凑 Proposal 审查：默认只显示统一 Diff，原文/建议文本收入 details，避免三个大 pre 堆叠。
+ * 接受路径仍由 Host 以 expectedHash 二次校验并原子写盘。
+ */
 function ProposalCard(props: { p: ProposalView; accepted: boolean; onAccept(): void; onReject(): void; onRegen(): void }): React.ReactElement {
   const { p, accepted } = props
-  return React.createElement('div', { key: p.proposalId, className: 'obw-proposal' },
+  const diff = computeDiff(p.oldText, p.newText)
+  const deleted = diff.filter((line) => line.kind === 'del').length
+  const added = diff.filter((line) => line.kind === 'add').length
+  const visibleDiff = diff.slice(0, 120)
+  return React.createElement('article', {
+    key: p.proposalId,
+    className: 'obw-proposal obw-proposal-compact',
+    'data-proposal-id': p.proposalId,
+    'aria-label': 'AI 修改建议：' + (p.reason || '修改'),
+  },
     React.createElement('div', { className: 'obw-proposal-head' },
-      React.createElement('span', { className: 'obw-proposal-reason' }, '🤖 AI 修改建议 · ' + (p.reason || '修改')),
-      React.createElement('span', { className: 'obw-muted' }, new Date(p.createdAt).toLocaleTimeString()),
+      React.createElement('div', { className: 'obw-proposal-title' },
+        React.createElement('span', { className: 'obw-proposal-icon', 'aria-hidden': true }, '✦'),
+        React.createElement('span', { className: 'obw-proposal-reason' }, 'AI 修改建议 · ' + (p.reason || '修改')),
+      ),
+      React.createElement('div', { className: 'obw-proposal-meta' },
+        React.createElement('span', { className: 'obw-proposal-count obw-proposal-count-del' }, '−' + deleted),
+        React.createElement('span', { className: 'obw-proposal-count obw-proposal-count-add' }, '+' + added),
+        React.createElement('span', { className: 'obw-muted' }, new Date(p.createdAt).toLocaleTimeString()),
+      ),
     ),
-    React.createElement('div', { className: 'obw-proposal-block' },
-      React.createElement('div', { className: 'obw-proposal-label' }, '原文'),
-      React.createElement('pre', { className: 'obw-proposal-pre obw-proposal-old' }, p.oldText.slice(0, 4000)),
+    React.createElement('div', { className: 'obw-proposal-summary' }, '变更预览', React.createElement('span', { className: 'obw-muted' }, '仅接受后写入磁盘')),
+    React.createElement('div', { className: 'obw-diff obw-proposal-diff', role: 'document', 'aria-label': 'Proposal Diff' },
+      visibleDiff.map((line, i) => React.createElement('div', {
+        key: i,
+        className: 'obw-diff-line obw-diff-' + line.kind,
+        'data-diff-kind': line.kind,
+      }, (line.kind === 'del' ? '− ' : line.kind === 'add' ? '+ ' : '  ') + (line.text || ' '))),
+      diff.length > visibleDiff.length && React.createElement('div', { className: 'obw-proposal-truncated' }, '… 还有 ' + (diff.length - visibleDiff.length) + ' 行未显示'),
     ),
-    React.createElement('div', { className: 'obw-proposal-block' },
-      React.createElement('div', { className: 'obw-proposal-label' }, '建议文本'),
-      React.createElement('pre', { className: 'obw-proposal-pre obw-proposal-new' }, p.newText.slice(0, 4000)),
-    ),
-    React.createElement('div', { className: 'obw-proposal-block' },
-      React.createElement('div', { className: 'obw-proposal-label' }, 'Diff'),
-      React.createElement('div', { className: 'obw-diff' },
-        computeDiff(p.oldText, p.newText).slice(0, 200).map((line, i) => React.createElement('div', { key: i, className: 'obw-diff-line obw-diff-' + line.kind }, (line.kind === 'del' ? '− ' : line.kind === 'add' ? '+ ' : '  ') + (line.text || ' '))),
+    React.createElement('details', { className: 'obw-proposal-details' },
+      React.createElement('summary', {}, '查看原文与建议文本'),
+      React.createElement('div', { className: 'obw-proposal-columns' },
+        React.createElement('div', { className: 'obw-proposal-block' },
+          React.createElement('div', { className: 'obw-proposal-label' }, '原文'),
+          React.createElement('pre', { className: 'obw-proposal-pre obw-proposal-old' }, p.oldText.slice(0, 4000)),
+        ),
+        React.createElement('div', { className: 'obw-proposal-block' },
+          React.createElement('div', { className: 'obw-proposal-label' }, '建议文本'),
+          React.createElement('pre', { className: 'obw-proposal-pre obw-proposal-new' }, p.newText.slice(0, 4000)),
+        ),
       ),
     ),
     React.createElement('div', { className: 'obw-proposal-actions' },
-      React.createElement('button', { className: 'obw-tb-btn obw-tb-btn-text', disabled: accepted, title: '接受：Host 再次校验 expectedHash 后原子写盘', onClick: props.onAccept }, accepted ? '应用中…' : '接受'),
-      React.createElement('button', { className: 'obw-tb-btn obw-tb-btn-text', onClick: props.onReject }, '拒绝'),
-      React.createElement('button', { className: 'obw-tb-btn obw-tb-btn-text', onClick: props.onRegen }, '重新生成'),
+      React.createElement('button', { className: 'obw-tb-btn obw-tb-btn-text obw-proposal-action-accept', disabled: accepted, 'data-proposal-action': 'accept', title: '接受：Host 再次校验 expectedHash 后原子写盘', onClick: props.onAccept }, accepted ? '应用中…' : '接受'),
+      React.createElement('button', { className: 'obw-tb-btn obw-tb-btn-text obw-proposal-action-reject', 'data-proposal-action': 'reject', onClick: props.onReject }, '拒绝'),
+      React.createElement('button', { className: 'obw-tb-btn obw-tb-btn-text obw-proposal-action-regenerate', 'data-proposal-action': 'regenerate', onClick: props.onRegen }, '重新生成'),
     ),
   )
 }
 
-/** 分屏：左侧源码 + 右侧实时预览（输入节流 300ms）。 */
-function SplitCanvas(props: { doc: ReturnType<typeof useNoteDocument> }): React.ReactElement {
+function ProposalStack(props: { doc: ReturnType<typeof useNoteDocument> }): React.ReactElement | null {
   const { doc } = props
+  if (!doc.proposals.length) return null
+  return React.createElement('section', { className: 'obw-proposals', 'aria-label': '待审查的 AI 建议' },
+    React.createElement('div', { className: 'obw-proposals-head' },
+      React.createElement('span', {}, '待审查建议'),
+      React.createElement('span', { className: 'obw-muted' }, doc.proposals.length + ' 条 · 磁盘尚未修改'),
+    ),
+    doc.proposals.map((p) => React.createElement(ProposalCard, {
+      key: p.proposalId,
+      p,
+      accepted: doc.acceptingId === p.proposalId,
+      onAccept: () => doc.doAccept(p),
+      onReject: () => doc.doReject(p),
+      onRegen: () => doc.doRegenerate(p),
+    })),
+  )
+}
+
+/** 分屏：左侧源码 + 右侧实时预览（输入节流 300ms），共享 Workspace 编辑器 ref。 */
+function SplitCanvas(props: { doc: ReturnType<typeof useNoteDocument>; editorHandle: React.RefObject<MarkdownEditorHandle | null>; selectionAnchor: SelectionAnchor | null; onSelection(anchor: SelectionGeometry | null): void }): React.ReactElement {
+  const { doc, editorHandle } = props
   const [preview, setPreview] = useState(doc.draft)
   const previewTimer = useRef<number | null>(null)
-  const editorHandle = useRef<MarkdownEditorHandle | null>(null)
+  const selectionRef = useRef<SelectionGeometry | null>(null)
+
+  useEffect(() => {
+    if (!props.selectionAnchor || props.selectionAnchor.source !== 'split') selectionRef.current = null
+  }, [props.selectionAnchor])
   const srcScrollRef = useRef<HTMLDivElement | null>(null)
   const prevScrollRef = useRef<HTMLDivElement | null>(null)
   const syncing = useRef(false)
+
+  const clearSelection = useCallback((): void => {
+    selectionRef.current = null
+    props.onSelection(null)
+  }, [props.onSelection])
+
+  const captureEditorSelection = useCallback((start: number, end: number): void => {
+    doc.setEditorSelection(start, end)
+    if (end <= start) {
+      clearSelection()
+      return
+    }
+    const text = doc.draft.slice(start, end)
+    if (!text.trim()) {
+      clearSelection()
+      return
+    }
+    window.requestAnimationFrame(() => {
+      const rect = editorHandle.current?.getSelectionRect()
+      if (!rect) return
+      const next = { text, line: doc.draft.slice(0, start).split('\\n').length, rect }
+      selectionRef.current = next
+      doc.setSelectionTextExternal(text)
+      props.onSelection(next)
+    })
+  }, [doc, editorHandle, clearSelection, props.onSelection])
+
+  const refreshEditorToolbarPosition = useCallback((): void => {
+    if (!selectionRef.current) return
+    const rect = editorHandle.current?.getSelectionRect()
+    if (rect) {
+      selectionRef.current = { ...selectionRef.current, rect }
+      props.onSelection(selectionRef.current)
+    }
+  }, [editorHandle, props.onSelection])
 
   // 输入节流 300ms：昂贵的全量渲染不随着每次击键触发
   useEffect(() => {
@@ -182,14 +360,15 @@ function SplitCanvas(props: { doc: ReturnType<typeof useNoteDocument> }): React.
   return React.createElement('div', { className: 'obw-split' },
     React.createElement('div', { className: 'obw-split-pane obw-split-source' },
       React.createElement('div', { className: 'obw-split-head' }, 'Markdown 源码'),
-      React.createElement('div', { ref: srcScrollRef, className: 'obw-split-scroll' },
+      React.createElement('div', { ref: srcScrollRef, className: 'obw-split-scroll', onScroll: onSourceScroll },
         React.createElement(MarkdownEditor, {
           ref: editorHandle,
           value: doc.draft,
           onChange: doc.setDraft,
-          onSelectionChange: doc.setEditorSelection,
+          onSelectionChange: captureEditorSelection,
           className: 'obw-cm-split',
           onScroll: (ratio) => {
+            refreshEditorToolbarPosition()
             const p = prevScrollRef.current
             if (p) p.scrollTop = ratio * (p.scrollHeight - p.clientHeight)
           },
@@ -221,10 +400,11 @@ function Aside(props: { doc: ReturnType<typeof useNoteDocument>; scroller: HTMLE
       tabs.map((t) => React.createElement('button', {
         key: t.key,
         type: 'button',
-        className: 'obw-aside-tab' + (snap.asideTab === t.key ? ' obw-aside-tab-active' : ''),
+        className: 'obw-aside-tab',
+        'aria-pressed': snap.asideTab === t.key,
         onClick: () => setAsideTab(t.key),
       }, t.label)),
-      React.createElement('button', { type: 'button', className: 'obw-aside-close', title: '收起辅助栏', onClick: () => toggleAside(false) }, '×'),
+      React.createElement('button', { type: 'button', className: 'obw-aside-close', title: '收起辅助栏', 'aria-label': '收起辅助栏', onClick: () => toggleAside(false) }, '×'),
     ),
     React.createElement('div', { className: 'obw-aside-body' },
       snap.asideTab === 'outline' && React.createElement(OutlinePanel, { doc, scroller }),
@@ -234,23 +414,38 @@ function Aside(props: { doc: ReturnType<typeof useNoteDocument>; scroller: HTMLE
   )
 }
 
-/**
- * DocumentWorkspace 根组件：由 Workbench 右侧渲染。
- */
+/** DocumentWorkspace 根组件：由 Workbench 右侧渲染。 */
 export function DocumentWorkspace(): React.ReactElement {
   const doc = useNoteDocument()
   const snap = useSyncExternalStore(subscribe, getSnapshot)
   const [dragW, setDragW] = useState<number | null>(null)
+  const [selectionAnchor, setSelectionAnchor] = useState<SelectionAnchor | null>(null)
+  const editorHandle = useRef<MarkdownEditorHandle | null>(null)
   const containerRef = useRef<HTMLDivElement | null>(null)
+
+  const onReadingSelection = useCallback((anchor: SelectionGeometry | null): void => {
+    setSelectionAnchor(anchor ? { ...anchor, source: 'reading' } : null)
+  }, [])
+  const onEditingSelection = useCallback((anchor: SelectionGeometry | null): void => {
+    setSelectionAnchor(anchor ? { ...anchor, source: 'editing' } : null)
+  }, [])
+  const onSplitSelection = useCallback((anchor: SelectionGeometry | null): void => {
+    setSelectionAnchor(anchor ? { ...anchor, source: 'split' } : null)
+  }, [])
 
   useEffect(() => {
     if (!snap.focused) return
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') import('../store.js').then((m) => m.setFocused(false))
+      if (e.key === 'Escape') setFocused(false)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [snap.focused])
+
+  // 模式/笔记切换时关闭旧选区，避免把旧文本提交到新笔记。
+  useEffect(() => {
+    setSelectionAnchor(null)
+  }, [snap.docMode, snap.openNote?.vaultId, snap.openNote?.relPath])
 
   // 拖拽调宽
   useEffect(() => {
@@ -267,19 +462,28 @@ export function DocumentWorkspace(): React.ReactElement {
 
   const width = snap.rightWidth
   const mode = snap.docMode
-
   const body = mode === 'edit'
-    ? React.createElement(EditCanvas, { doc })
+    ? React.createElement(EditCanvas, { doc, editorHandle, selectionAnchor, onSelection: onEditingSelection })
     : mode === 'split'
-      ? React.createElement(SplitCanvas, { doc })
-      : React.createElement(ReadingCanvas, { doc })
+      ? React.createElement(SplitCanvas, { doc, editorHandle, selectionAnchor, onSelection: onSplitSelection })
+      : React.createElement(ReadingCanvas, { doc, onSelection: onReadingSelection })
 
-  const workspace = React.createElement('div', {
+  return React.createElement('div', {
     ref: containerRef,
     className: 'obw-doc' + (snap.focused ? ' obw-doc-focus' : ''),
     style: snap.focused ? {} : { width },
   },
     React.createElement(DocumentHeader, { doc, snap }),
+    React.createElement(ProposalStack, { doc }),
+    selectionAnchor && React.createElement(AiSelectionToolbar, {
+      selection: selectionAnchor.text,
+      rect: selectionAnchor.rect,
+      dirty: doc.dirty,
+      source: selectionAnchor.source,
+      onAction: (operation) => doc.runAiOnSelection(operation, selectionAnchor.text, selectionAnchor.line),
+      onCustom: (instruction) => doc.runAiOnSelection('自定义', selectionAnchor.text, selectionAnchor.line, instruction),
+      onClose: () => setSelectionAnchor(null),
+    }),
     React.createElement('div', { className: 'obw-doc-body' },
       React.createElement('div', { className: 'obw-doc-main' }, body),
       snap.asideOpen && React.createElement(Aside, { doc, scroller: containerRef.current?.querySelector?.('.obw-canvas') as HTMLElement | null, snap }),
@@ -289,9 +493,6 @@ export function DocumentWorkspace(): React.ReactElement {
       onMouseDown: (e) => { e.preventDefault(); setDragW(width); document.body.style.userSelect = 'none' },
     }),
   )
-
-  if (snap.focused) return workspace
-  return workspace
 }
 
 /** 供 Reader 旧入口兼容的别名（Gate 2 后 Reader 由 DocumentWorkspace 取代）。 */

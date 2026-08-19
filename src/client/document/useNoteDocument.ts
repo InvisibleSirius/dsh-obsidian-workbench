@@ -9,6 +9,7 @@ import { useSyncExternalStore } from 'react'
 import { apiGet, noteRawUrl, fileStateUrl, saveNote, fetchAttachment, enc, proposalsUrl, acceptProposal, rejectProposal, undoLastAiEdit, undoAiUrl } from '../api.js'
 import type { NoteRawData, ProposalView, UndoState } from '../api.js'
 import { getSnapshot, subscribe, toggleRight, readerBack, readerForward, setSelectionText, queueAskWithContext, setPendingAiAction, openNoteInReader, compareWithPrevious } from '../store.js'
+import type { AiActionRequest } from '../store.js'
 import { buildAskNoteCommand, buildAskHeadingCommand, buildAskSelectionCommand, headingRanges, headingRangeForLine } from '../ask-command.js'
 import type { HeadingRange } from '../ask-command.js'
 import type { RenderHandlers } from '../markdown/renderer.js'
@@ -106,6 +107,7 @@ export interface NoteDocument {
   askSelection(): void
   runAiOperation(operation: string): void
   runCustom(): void
+  runAiOnSelection(operation: string, text: string, line: number, customInstruction?: string): void
   setCustomOp(v: string): void
   doAccept(p: ProposalView): void
   doReject(p: ProposalView): void
@@ -163,6 +165,7 @@ export function useNoteDocument(): NoteDocument {
     setProposals([])
     setSelStart(0)
     setSelEnd(0)
+    setSelectionText('')
     void apiGet(noteRawUrl(openNote.vaultId, openNote.relPath)).then((d) => {
       setLoading(false)
       if (d && d.ok) {
@@ -473,6 +476,45 @@ export function useNoteDocument(): NoteDocument {
     showToast('已生成自定义指令：发送消息后模型将提交修改建议，确认后才写入。')
   }, [raw, customOp, dirty, showToast, selStart, selEnd, draft])
 
+  /** 浮动工具栏统一入口：以显式 text/line 发起 AI 操作（阅读/编辑共用）。 */
+  const runAiOnSelection = useCallback((
+    operation: string,
+    text: string,
+    line: number,
+    customInstruction?: string,
+  ): void => {
+    if (!raw) return
+    const trim = text?.trim() ?? ''
+    if (!trim) {
+      showToast('未选中文本：先选中一段文字。')
+      return
+    }
+    if (operation === '询问') {
+      setSelectionText(trim)
+      queueAskWithContext(buildAskSelectionCommand(raw, trim, line))
+      showToast('已准备“询问选中文本”：选中文本已加入上下文，请在输入框补充问题后发送。')
+      return
+    }
+    if (dirty) {
+      showToast('有未保存修改：请先保存或取消修改，再执行 AI 操作。')
+      return
+    }
+    setSelectionText(trim)
+    const opLabel = customInstruction ? '自定义' : operation
+    const displayLabel = customInstruction ? '自定义指令' : operation
+    const action: AiActionRequest = {
+      operation: opLabel,
+      selectionText: trim,
+      path: raw.relPath,
+      startLine: line,
+      expectedHash: raw.contentHash,
+      label: raw.relPath + '（' + displayLabel + '）',
+    }
+    if (customInstruction) action.customInstruction = customInstruction
+    setPendingAiAction(action)
+    showToast('已生成「' + displayLabel + '」指令：发送消息后模型将提交修改建议，确认后才写入。')
+  }, [raw, dirty, showToast])
+
   const doAccept = useCallback((p: ProposalView): void => {
     if (dirty) {
       showToast('有未保存修改：请先保存或取消修改，再接受 AI 建议。')
@@ -601,6 +643,6 @@ export function useNoteDocument(): NoteDocument {
     selectedText, selectionLine,
     doSave, forceOverwrite, reloadFromDisk, doUndo, doRedo,
     currentHeadingRange, onSelectText, addFullNote, askNote, askHeading, copyLocator,
-    askSelection, runAiOperation, runCustom, doAccept, doReject, doRegenerate, doUndoAi,
+    askSelection, runAiOperation, runCustom, runAiOnSelection, doAccept, doReject, doRegenerate, doUndoAi,
   }
 }

@@ -22,6 +22,8 @@ export interface MarkdownEditorHandle {
   insertAtSelection(text: string): void
   getSelection(): { from: number; to: number; text: string }
   scrollToLine(line: number): void
+  /** 主选区在视口中的坐标（浮动 AI 工具栏定位用）。 */
+  getSelectionRect(): { top: number; left: number; height: number } | null
 }
 
 export interface MarkdownEditorProps {
@@ -98,6 +100,7 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
   onChangeRef.current = props.onChange
   onSelRef.current = props.onSelectionChange
   const lastEmittedRef = useRef(props.value)
+  const syncingRef = useRef(false)
   const fmtRef = useRef(props.fontSize ?? 13.5)
 
   // 初始化 EditorView
@@ -127,7 +130,7 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
           if (u.docChanged) {
             const text = u.state.doc.toString()
             lastEmittedRef.current = text
-            onChangeRef.current(text)
+            if (!syncingRef.current) onChangeRef.current(text)
           }
           if (u.selectionSet || u.docChanged) {
             const main = u.state.selection.main
@@ -164,8 +167,13 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
     if (!view) return
     const cur = view.state.doc.toString()
     if (cur !== props.value) {
-      view.dispatch({ changes: { from: 0, to: cur.length, insert: props.value } })
-      lastEmittedRef.current = props.value
+      syncingRef.current = true
+      try {
+        view.dispatch({ changes: { from: 0, to: cur.length, insert: props.value } })
+        lastEmittedRef.current = props.value
+      } finally {
+        syncingRef.current = false
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.value])
@@ -193,14 +201,39 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
       const pos = v.state.doc.line(Math.max(1, line)).from
       v.dispatch({ effects: EditorView.scrollIntoView(pos, { y: 'center' }) })
     },
+    getSelectionRect: () => {
+      const v = viewRef.current
+      if (!v) return null
+      const { from, to } = v.state.selection.main
+      if (from === to) return null
+      try {
+        const start = v.coordsAtPos(from)
+        const end = v.coordsAtPos(to)
+        if (!start || !end) return null
+        const top = Math.min(start.top, end.top)
+        const bottom = Math.max(start.bottom, end.bottom)
+        const left = Math.min(start.left, end.left)
+        return { top, left, height: Math.max(1, bottom - top) }
+      } catch {
+        return null
+      }
+    },
   }), [])
 
+  const emitCurrentSelection = (): void => {
+    const view = viewRef.current
+    if (!view) return
+    const { from, to } = view.state.selection.main
+    onSelRef.current?.(from, to)
+  }
   const style: React.CSSProperties = { height: '100%', fontSize: props.fontSize ?? undefined }
 
   return React.createElement('div', {
     ref: hostRef,
     className: 'obw-cm-host ' + (props.className ?? ''),
     style,
+    onMouseUp: () => window.requestAnimationFrame(emitCurrentSelection),
+    onKeyUp: () => window.requestAnimationFrame(emitCurrentSelection),
   })
 })
 
