@@ -311,7 +311,7 @@ async function waitProposeCalls(sessionId, n, timeoutMs) {
 
 /** 执行一轮 AI 操作：选区 → 点击操作 → 等 draft 填充 → 发送 → 等 propose_edit 调用数 +1 → 等 Proposal 卡。 */
 async function runAiRound(sessionId, expectedCalls) {
-  const state = { selected: false, selection: null, toolbar: null, more: false, closedByEsc: false, closedByOutside: false, draftFilled: false, sent: false, toolOk: false, proposalOk: false, history: null }
+  const state = { selected: false, selection: null, toolbar: null, more: false, closedByEsc: false, closedByOutside: false, draftFilled: false, draftText: '', draftNoTech: false, sent: false, toolOk: false, proposalOk: false, history: null }
   state.selection = await selectInEditor(OLD_TEXT)
   state.selected = !!state.selection && state.selection.selected === OLD_TEXT
   await sleep(400)
@@ -338,9 +338,13 @@ async function runAiRound(sessionId, expectedCalls) {
   await clickByText('.obw-ai-toolbar [data-ai-operation="改写"]', '改写')
   const draftText = await waitFor(`(() => {
     const ta = [...document.querySelectorAll('textarea')].find((e) => !e.closest('.obw-drawer'))
-    return ta && ta.value.includes('obsidian_propose_edit') ? ta.value : null
+    const value = ta ? ta.value : ''
+    const technical = /obsidian_propose_edit|expected[_ ]?hash|old[_ ]?text|selection[_ ]?text|不要做其它无关操作/i
+    return value && /^改写选中的/.test(value) && !technical.test(value) ? value : null
   })()`, 8000)
+  state.draftText = draftText || ''
   state.draftFilled = !!draftText
+  state.draftNoTech = !!draftText && !/obsidian_propose_edit|expected[_ ]?hash|old[_ ]?text|selection[_ ]?text/i.test(draftText)
   // 等发送按钮可用后点击
   const sendReady = await waitFor(`(() => {
     const b = [...document.querySelectorAll('button')].find((e) => /^(发送|Send|提交)/i.test((e.getAttribute('aria-label') || e.title || e.textContent || '').trim()))
@@ -473,10 +477,12 @@ async function run() {
   check('浮动 AI 工具栏可见且定位在视口', !!round1.toolbar?.visible && round1.toolbar.position === 'fixed' && round1.toolbar.rect.top >= 0 && round1.toolbar.rect.left >= 0, JSON.stringify(round1.toolbar).slice(0, 500))
   check('工具栏包含询问/改写/更多操作', ['询问', '改写', '更多'].every((op) => (round1.toolbar?.buttons || []).some((b) => b.op === op)))
   check('更多菜单可展开且 Esc/外部点击关闭', round1.more && round1.closedByEsc && round1.closedByOutside)
-  check('「改写」指令填入 composer（含 obsidian_propose_edit 要求）', !!round1.draftFilled)
+  check('composer 只显示自然语言意图（不含技术上下文）', !!round1.draftFilled && round1.draftNoTech && /^改写选中的/.test(round1.draftText), round1.draftText.slice(0, 160))
   check('点击发送（第一轮）', !!round1.sent)
-  const user1 = (round1.history?.userMessages || []).some((m) => m.text.includes('obsidian_propose_edit'))
-  check('session.history 出现 user message（含改写指令）', user1, 'count=' + (round1.history?.count ?? 0))
+  const userMessages1 = round1.history?.userMessages || []
+  const visibleUser1 = userMessages1.some((m) => /改写选中的/.test(m.text))
+  const hiddenInUser1 = userMessages1.some((m) => /obsidian_propose_edit|expected[_ ]?hash|old[_ ]?text|selection[_ ]?text/i.test(m.text))
+  check('session.history user message 保留可见意图且隐藏技术字段', visibleUser1 && !hiddenInUser1, 'count=' + (round1.history?.count ?? 0))
   evidence.historyAfterSend = round1.history
   check('模型真实调用 obsidian_propose_edit（session.history tool 事件）', !!round1.toolOk)
   if (!round1.toolOk) {

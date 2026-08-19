@@ -438,8 +438,11 @@ export function useNoteDocument(): NoteDocument {
     setPendingAiAction({
       operation,
       selectionText: text,
+      vaultId: raw.vaultId,
       path: raw.relPath,
       startLine: selectionLine(),
+      selectionStart: selStart,
+      selectionEnd: selEnd,
       expectedHash: raw.contentHash,
       label: raw.relPath + '（' + operation + '）',
     })
@@ -466,8 +469,11 @@ export function useNoteDocument(): NoteDocument {
     setPendingAiAction({
       operation: '自定义',
       selectionText: text,
+      vaultId: raw.vaultId,
       path: raw.relPath,
       startLine: selectionLine(),
+      selectionStart: selStart,
+      selectionEnd: selEnd,
       customInstruction: instruction,
       expectedHash: raw.contentHash,
       label: raw.relPath + '（自定义指令）',
@@ -505,6 +511,7 @@ export function useNoteDocument(): NoteDocument {
     const action: AiActionRequest = {
       operation: opLabel,
       selectionText: trim,
+      vaultId: raw.vaultId,
       path: raw.relPath,
       startLine: line,
       expectedHash: raw.contentHash,
@@ -566,7 +573,8 @@ export function useNoteDocument(): NoteDocument {
       setPendingAiAction({
         operation: p.reason || '改写',
         selectionText: p.oldText,
-        path: p.path,
+        vaultId: p.vaultId,
+         path: p.path,
         startLine: line,
         expectedHash: p.expectedHash,
         label: p.path + '（重新生成：' + (p.reason || '改写') + '）',

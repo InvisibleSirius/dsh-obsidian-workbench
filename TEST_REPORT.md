@@ -1,5 +1,25 @@
 # TEST_REPORT — dsh-obsidian-workbench v1.0.0-rc.1
 
+## Interaction Architecture V3 — Gate 2（2026-08-19）
+
+基线：`12c31be`，分支 `feature/workspace-interaction-v3`。Gate 1 布局与几何证据未重做。
+
+### 实现
+
+- `AiActionRequest` 保留编辑操作所需字段，并由 `InputButton` 通过 `/obsidian-workbench/context?action=add_ai_action` 发送到 session Context Bus。
+- Composer 只显示自然语言意图；Host systemPrompt 以一次性 `AiRequestEnvelope` 隐藏提供 operation、vaultId、path、selectionText、startLine、expectedHash、customInstruction 与仅允许 `obsidian_propose_edit` 的固定约束。
+- 第 1 个 agent step 后消费隐藏信封；clear/dispose 同时清理；Proposal 创建/接受/拒绝/撤销与 expectedHash 冲突路径未改写。
+
+### Gate 2 验收
+
+- `npm run typecheck`：PASS。
+- `npm run lint`：PASS。
+- `npm run build`：PASS。
+- `npm_config_cache=/tmp/dsh-obw-npm-cache node --test --test-timeout=30000 test/*.test.mjs`：115 PASS、0 FAIL、1 SKIP。
+- `OBW_ANSWER_WAIT=120000 node scripts/dev-gate4.mjs`：31/31 PASS；自然语言 composer/history、真实 `obsidian_propose_edit`、Proposal 不写盘、接受后写入、拒绝/撤销/expectedHash 冲突保护均通过。
+- 证据：`recovery/interaction-v3/gate2-ai-request/gate2.json`、`gate4-real-model.json`、6 张截图。
+- 备注：默认 npm cache 存在 root-owned 文件，单元测试使用隔离 cache 重跑；未修改生产 3080。
+
 ## rc.1 迁移安全修复 + 生产发布演练（2026-08-18，不发布生产）
 
 环境：同上。隔离 Canary：DSH_HOME=~/.dsh-obw-release-canary，profile=web-migration-canary，端口 3195，

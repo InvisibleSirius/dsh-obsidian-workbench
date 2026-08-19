@@ -144,3 +144,27 @@ test('buildMessage：snapshot 形式（notice 会被折叠，模型不可见）'
   assert.ok(Array.isArray(built.source.sections))
   assert.ok(built.content.some((c) => String(c.text ?? '').includes('<obsidian_context>')))
 })
+
+test('隐藏 AI 编辑信封：结构化字段只进入 systemPrompt 渲染', () => {
+  const bus = new ContextBus()
+  bus.setAiAction('s1', {
+    visibleText: '改写选中的 4 个字，使表达更准确、自然。',
+    operation: '改写',
+    vaultId: 'v1',
+    path: '案件/证据.md',
+    selectionText: '原文',
+    startLine: 42,
+    expectedHash: 'hash-42',
+    hiddenInstructions: '只调用 obsidian_propose_edit，绝不直接写盘。',
+    createdAt: Date.now(),
+  })
+  const text = renderContextForSession(bus, 's1')
+  assert.ok(text.includes('<obsidian_edit_request>'))
+  assert.ok(text.includes('obsidian_propose_edit'))
+  assert.ok(text.includes('案件/证据.md'))
+  assert.ok(text.includes('hash-42'))
+  assert.ok(text.includes('selectionText'))
+  assert.equal(bus.getAiAction('s1')?.path, '案件/证据.md')
+  assert.equal(consumeAtStep(bus, 's1', 1), 1)
+  assert.equal(renderContextForSession(bus, 's1'), '')
+})

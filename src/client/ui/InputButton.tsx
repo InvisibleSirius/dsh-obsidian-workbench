@@ -3,10 +3,11 @@
  * 打开/关闭左侧导航；消费 root scope 的统一命令
  * pendingAskWithContext（提问 + 上下文同一条命令）/ pendingAiAction
  * （持有 sessionId 与 inputActions）。
- * AI 操作只填充明确指令并触发模型调用 obsidian_propose_edit，绝不直接写文件。
+ * AI 操作只填充用户可见意图，结构化请求走隐藏会话上下文，绝不直接写文件。
  */
 import React, { useEffect } from 'react'
 import { useSyncExternalStore } from 'react'
+import { queueAiAction } from '../api.js'
 import { getSnapshot, subscribe, toggleLeft, takeAskWithContext, takePendingAiAction, addContext, refreshContext, setActiveSessionId } from '../store.js'
 import type { AiActionRequest } from '../store.js'
 
@@ -15,25 +16,23 @@ interface Props {
   inputActions?: { setDraft(text: string): void }
 }
 
-/** 明确指令模板：模型只执行 obsidian_propose_edit，绝不直接写文件。 */
-const AI_ACTION_PROMPTS: Record<string, (a: AiActionRequest) => string> = {
-  '改写': (a) => '请改写我在笔记中选中的文本，使其表达更流畅、更准确。\n\n要求：\n1. 只调用 obsidian_propose_edit 提交建议（reason 填「改写」），绝不直接写文件。\n2. path 填 "' + a.path + '"，old_text 必须与下面「选中文本」逐字一致，new_text 是你改写后的版本。\n3. expected_hash 填 "' + a.expectedHash + '"。\n4. 不要做其它无关操作。\n\n选中文本（第 ' + a.startLine + ' 行附近）：\n"""\n' + a.selectionText + '\n"""',
-  '精简': (a) => '请精简我在笔记中选中的文本，去掉冗余，保留核心信息。\n\n要求：\n1. 只调用 obsidian_propose_edit 提交建议（reason 填「精简」），绝不直接写文件。\n2. path 填 "' + a.path + '"，old_text 必须与下面「选中文本」逐字一致，new_text 是你精简后的版本。\n3. expected_hash 填 "' + a.expectedHash + '"。\n4. 不要做其它无关操作。\n\n选中文本（第 ' + a.startLine + ' 行附近）：\n"""\n' + a.selectionText + '\n"""',
-  '扩写': (a) => '请扩写我在笔记中选中的文本，补充细节、例子或论证，保持原有语气和结构。\n\n要求：\n1. 只调用 obsidian_propose_edit 提交建议（reason 填「扩写」），绝不直接写文件。\n2. path 填 "' + a.path + '"，old_text 必须与下面「选中文本」逐字一致，new_text 是你扩写后的版本。\n3. expected_hash 填 "' + a.expectedHash + '"。\n4. 不要做其它无关操作。\n\n选中文本（第 ' + a.startLine + ' 行附近）：\n"""\n' + a.selectionText + '\n"""',
-  '学术化': (a) => '请将我在笔记中选中的文本改写为更正式、严谨的学术化表达。\n\n要求：\n1. 只调用 obsidian_propose_edit 提交建议（reason 填「学术化」），绝不直接写文件。\n2. path 填 "' + a.path + '"，old_text 必须与下面「选中文本」逐字一致，new_text 是你学术化后的版本。\n3. expected_hash 填 "' + a.expectedHash + '"。\n4. 不要做其它无关操作。\n\n选中文本（第 ' + a.startLine + ' 行附近）：\n"""\n' + a.selectionText + '\n"""',
-  '解释': (a) => '请解释我在笔记中选中的文本：先给出通俗易懂的解释，再展开必要的背景与细节。\n\n要求：\n1. 只调用 obsidian_propose_edit 提交建议（reason 填「解释」），绝不直接写文件。\n2. path 填 "' + a.path + '"，old_text 必须与下面「选中文本」逐字一致，new_text 是你扩写解释后的版本（保留原义）。\n3. expected_hash 填 "' + a.expectedHash + '"。\n4. 不要做其它无关操作。\n\n选中文本（第 ' + a.startLine + ' 行附近）：\n"""\n' + a.selectionText + '\n"""',
-  '提取要点': (a) => '请提取我在笔记中选中文本的要点，以简洁的要点列表改写该段落。\n\n要求：\n1. 只调用 obsidian_propose_edit 提交建议（reason 填「提取要点」），绝不直接写文件。\n2. path 填 "' + a.path + '"，old_text 必须与下面「选中文本」逐字一致，new_text 是你提取的要点列表。\n3. expected_hash 填 "' + a.expectedHash + '"。\n4. 不要做其它无关操作。\n\n选中文本（第 ' + a.startLine + ' 行附近）：\n"""\n' + a.selectionText + '\n"""',
-  '补充论证': (a) => '请为我在笔记中选中的文本补充论证：增加理由、证据或反例，使观点更有说服力。\n\n要求：\n1. 只调用 obsidian_propose_edit 提交建议（reason 填「补充论证」），绝不直接写文件。\n2. path 填 "' + a.path + '"，old_text 必须与下面「选中文本」逐字一致，new_text 是补充论证后的版本。\n3. expected_hash 填 "' + a.expectedHash + '"。\n4. 不要做其它无关操作。\n\n选中文本（第 ' + a.startLine + ' 行附近）：\n"""\n' + a.selectionText + '\n"""',
-  '检查逻辑': (a) => '请检查我在笔记中选中文本的逻辑问题（矛盾、跳跃、循环论证、事实错误），并直接在原文上修订。\n\n要求：\n1. 只调用 obsidian_propose_edit 提交建议（reason 填「检查逻辑」），绝不直接写文件。\n2. path 填 "' + a.path + '"，old_text 必须与下面「选中文本」逐字一致，new_text 是修订后的版本（若无问题可保持原样并说明）。\n3. expected_hash 填 "' + a.expectedHash + '"。\n4. 不要做其它无关操作。\n\n选中文本（第 ' + a.startLine + ' 行附近）：\n"""\n' + a.selectionText + '\n"""',
+const AI_VISIBLE_INTENTS: Record<string, (count: number) => string> = {
+  '改写': (count) => '改写选中的 ' + count + ' 个字，使表达更准确、自然。',
+  '精简': (count) => '精简选中的 ' + count + ' 个字，保留原意并去掉冗余。',
+  '扩写': (count) => '扩写选中的 ' + count + ' 个字，补充必要细节并保持原有语气。',
+  '学术化': (count) => '将选中的 ' + count + ' 个字改为更正式、严谨的表达。',
+  '解释': (count) => '解释选中的 ' + count + ' 个字，补充清晰易懂的背景。',
+  '提取要点': (count) => '提炼选中的 ' + count + ' 个字，整理为简洁的要点。',
+  '补充论证': (count) => '为选中的 ' + count + ' 个字补充理由、证据或反例。',
+  '检查逻辑': (count) => '检查选中的 ' + count + ' 个字并修正可能的逻辑问题。',
 }
 
-function buildAiActionPrompt(action: AiActionRequest): string {
+function buildVisibleAiIntent(action: AiActionRequest): string {
+  const count = Array.from(action.selectionText).length
   if (action.operation === '自定义' && action.customInstruction) {
-    return '请按下面的自定义指令处理我在笔记中选中的文本：\n\n自定义指令：' + action.customInstruction + '\n\n要求：\n1. 只调用 obsidian_propose_edit 提交建议（reason 填「自定义」），绝不直接写文件。\n2. path 填 "' + action.path + '"，old_text 必须与下面「选中文本」逐字一致，new_text 是处理后的版本。\n3. expected_hash 填 "' + action.expectedHash + '"。\n4. 不要做其它无关操作。\n\n选中文本（第 ' + action.startLine + ' 行附近）：\n"""\n' + action.selectionText + '\n"""'
+    return '按以下要求处理选中的 ' + count + ' 个字：' + action.customInstruction
   }
-  const fn = AI_ACTION_PROMPTS[action.operation]
-  if (!fn) return ''
-  return fn(action)
+  return AI_VISIBLE_INTENTS[action.operation]?.(count) ?? ('处理选中的 ' + count + ' 个字。')
 }
 
 export function InputButton(props: Props): React.ReactElement {
@@ -65,17 +64,30 @@ export function InputButton(props: Props): React.ReactElement {
           }
         })
       }
-      // AI 编辑操作：填充明确指令（模型只提交建议，写盘由接受流程完成）
+      // AI 编辑操作：隐藏结构化信封走 Context Bus，composer 只填自然语言意图。
       const aiAction = takePendingAiAction()
-      if (aiAction && props.inputActions) {
-        if (props.sessionId) setActiveSessionId(props.sessionId)
-        const prompt = buildAiActionPrompt(aiAction)
-        if (prompt) {
-          // 选中文本同时加入上下文（与询问选中文本一致），确保模型逐字可见
-          void addContext(props.sessionId ?? '', [{ path: aiAction.path, selectionText: aiAction.selectionText, startLine: aiAction.startLine }], snap.state?.activeVaultId ?? '').then(() => {
-            props.inputActions?.setDraft(prompt)
-          })
-        }
+      if (aiAction && props.inputActions && props.sessionId) {
+        setActiveSessionId(props.sessionId)
+        void queueAiAction(props.sessionId, {
+          visibleText: aiAction.visibleText ?? buildVisibleAiIntent(aiAction),
+          operation: aiAction.operation,
+          vaultId: aiAction.vaultId,
+          path: aiAction.path,
+          selectionText: aiAction.selectionText,
+          startLine: aiAction.startLine,
+          expectedHash: aiAction.expectedHash,
+          customInstruction: aiAction.customInstruction,
+          selectionStart: aiAction.selectionStart,
+          selectionEnd: aiAction.selectionEnd,
+        }).then((res) => {
+          if (!res || !res.ok) {
+            console.warn('[obsidian-workbench] 隐藏 AI 编辑上下文注入失败：' + (res?.message ?? ''))
+            return
+          }
+          props.inputActions?.setDraft(aiAction.visibleText ?? buildVisibleAiIntent(aiAction))
+        }).catch((error) => {
+          console.warn('[obsidian-workbench] 隐藏 AI 编辑上下文注入失败：' + String((error as Error)?.message ?? error))
+        })
       }
     }, 250)
     return () => window.clearInterval(timer)

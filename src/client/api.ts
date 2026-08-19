@@ -82,6 +82,39 @@ export function enc(params: Record<string, string>): string {
   return q ? '?' + q : ''
 }
 
+/** 通过会话 Context Bus 发送隐藏的 AI 编辑上下文；不进入 composer 草稿。 */
+export interface AiActionContextPayload {
+  visibleText: string
+  operation: string
+  vaultId: string
+  path: string
+  selectionText: string
+  startLine: number
+  expectedHash: string
+  customInstruction?: string
+  selectionStart?: number
+  selectionEnd?: number
+}
+
+export async function queueAiAction(session: string, action: AiActionContextPayload): Promise<any> {
+  return apiPost('/obsidian-workbench/context' + enc({ session }), {
+    action: 'add_ai_action',
+    vault_id: action.vaultId,
+    ai_action: {
+      visible_text: action.visibleText,
+      operation: action.operation,
+      vault_id: action.vaultId,
+      path: action.path,
+      selection_text: action.selectionText,
+      start_line: action.startLine,
+      expected_hash: action.expectedHash,
+      custom_instruction: action.customInstruction,
+      selection_start: action.selectionStart,
+      selection_end: action.selectionEnd,
+    },
+  })
+}
+
 export function noteUrl(vaultId: string, path: string, extra?: Record<string, string>): string {
   return '/obsidian-workbench/note' + enc({ vault: vaultId, path, ...(extra ?? {}) })
 }

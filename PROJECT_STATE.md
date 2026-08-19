@@ -3,23 +3,22 @@
 > 会话恢复 / 重试时：先读本文件 → git status → 最近三个 commit，再从 next_action 继续。
 
 ```yaml
-baseline_commit: 4019596 起创建 release/1.0.0-rc.1 分支（rc.1 迁移安全修复 + 发布演练）
-current_branch: release/1.0.0-rc.1
-current_phase: rc.1 完成 — 迁移安全修复（Health 动态版本 / DSH_HOME 隔离 / 身份双模式门禁）
-               + Canary 生产旧形态克隆演练（成功发布 / 失败自动回滚 / 手工回滚 / 冷启动×3 全 PASS）；
-               剩余：生产 3080 实际发布（留给外部操作员）
+baseline_commit: 12c31be  # fix(layout-v3): reflow conversation and composer around docked workspace
+current_branch: feature/workspace-interaction-v3
+current_phase: Interaction Architecture V3 — Gate 2 complete; Gate 3 is next
 phase_status:
-  phase_1_2: done  # Vault 连接 + Reader/Editor 双模式，commit 49b319b
-  phase_3_host: done  # obsidian_propose_edit 工具 + accept/reject/undo 主机流程，commit a9cd274
-  phase_3_client: done  # AI 建议前端，commit 23d11f0；Gate 1 修复已提交（见下）
-last_completed_gate: rc.1 演练（Canary web-migration-canary @ 3195；三路径全部通过）
-last_successful_command: typecheck/lint/build/84 测试全绿 + release/rollback 三路径演练 + 冷启动×3
+  interaction_v3_gate1_layout: done  # 12c31be; geometry and real-size evidence preserved
+  interaction_v3_gate2_ai_request: done  # visible intent + hidden Context Bus envelope
+  interaction_v3_gate3_layers: pending
+  interaction_v3_gate4_motion: pending
+  interaction_v3_gate5_visual: pending
+last_completed_gate: Interaction V3 Gate 2
+last_successful_command: typecheck/lint/build + 115/115 isolated-cache tests + real-model dev-gate4 31/31
 last_exit_code: 0
 current_blocker: 无
-next_action: 生产 3080 发布需外部终端/Kimi 执行（release-production.sh，
-             rc.1 tgz sha256=c799e46894b17178cb16ae8c7143395f9336cfb18773ebb5c69d984dfc338688；
-             注意复核 dsh plugin add reconcile 后 super-injector bundle 条目）
-wip_patch: recovery/pre-gate3b-resume.patch  # 2026-08-17 交接快照（manifest 式清单+SHA256）
+next_action: commit Gate 2, then implement Gate 3 layer tokens and floating-surface dismissal/geometry
+# historical release note: production 3080 was intentionally left untouched
+wip_patch: none
 recovery_audit:
   branch: release/1.0.0-rc.1
   commits: 4019596 为祖先
@@ -32,6 +31,15 @@ production_profile_untouched: VERIFIED
   # ~/.dsh/profiles/web 三件套 SHA-256 逐一比对不变，3080 始终 200。
   # recovery/ 已打包归档至 ~/dsh-release-evidence/（sha256 存档），不入 Git。
 ```
+
+## Interaction Architecture V3 — Gate 2（2026-08-19）
+
+- 基线：不重做 Gate 1；沿用 `12c31be` 的 Dock Insets、Conversation/Composer 几何证据与 branch `feature/workspace-interaction-v3`。
+- 客户端 AI 操作现在只向 composer 写入自然语言意图，例如“改写选中的 27 个字，使表达更准确、自然。”；不再把 tool name、path、old_text、expected_hash 或技术约束填入输入框。
+- Host Context Bus 新增一次性 `AiRequestEnvelope`，通过 session systemPrompt 隐藏传递 operation、vaultId、path、selectionText、startLine、expectedHash、customInstruction 与固定的 `obsidian_propose_edit` 安全约束；第 1 步后消费，agent dispose 时清理。
+- Proposal 后端未重写；真实模型仍调用 `obsidian_propose_edit`，创建建议不写盘，接受才写入，拒绝/撤销/expectedHash 冲突保护均保留。
+- 证据：`recovery/interaction-v3/gate2-ai-request/gate2.json`、`gate4-real-model.json` 与 6 张截图；真实开发端到端 31/31 PASS。
+- 下一步：Gate 3 统一层级 token 与浮层边界/关闭行为。
 
 ## rc.1（2026-08-18）：迁移安全修复 + 生产发布演练（未发布生产）
 
