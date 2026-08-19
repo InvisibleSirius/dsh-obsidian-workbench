@@ -75,8 +75,12 @@ async function prepareFixture(page) {
     return true
   })()`)
   assert.equal(selected, true, 'fixture vault selector exists')
-  await sleep(1500)
-  const opened = await click(page, '([...document.querySelectorAll(".obw-nav-file")].find(element => (element.textContent || "").includes("合同法")) || document.querySelector(".obw-nav-file"))')
+  await sleep(1000)
+  let opened = false
+  for (let attempt = 0; attempt < 20 && !opened; attempt += 1) {
+    opened = await click(page, '([...document.querySelectorAll(".obw-nav-file")].find(element => (element.textContent || "").includes("合同法")) || document.querySelector(".obw-nav-file"))')
+    if (!opened) await sleep(250)
+  }
   assert.equal(opened, true, 'fixture note row exists')
   await sleep(1800)
   const more = await click(page, 'document.querySelector(".obw-more button[title=\\"更多操作\\"]")')

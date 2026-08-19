@@ -205,8 +205,13 @@ export function useReadingSelection(options: ReadingSelectionOptions): ReadingSe
     }
     if (performance.now() < suppressRecaptureUntilRef.current) return
     if (dismissedSelectionRef.current && sameNativeRange(dismissedSelectionRef.current, next)) {
-      setCurrentPhase('idle')
-      return
+      if (performance.now() < suppressRecaptureUntilRef.current) {
+        setCurrentPhase('idle')
+        return
+      }
+      // A later deliberate selection of the same text is a new request; do not
+      // let the toolbar dismissal marker suppress it forever.
+      dismissedSelectionRef.current = null
     }
     dismissedSelectionRef.current = null
     const current = snapshotRef.current
