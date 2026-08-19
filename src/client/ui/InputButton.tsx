@@ -8,31 +8,12 @@
 import React, { useEffect } from 'react'
 import { useSyncExternalStore } from 'react'
 import { queueAiAction } from '../api.js'
-import { getSnapshot, subscribe, toggleLeft, takeAskWithContext, takePendingAiAction, addContext, refreshContext, setActiveSessionId } from '../store.js'
-import type { AiActionRequest } from '../store.js'
+import { getSnapshot, subscribe, toggleLeft, takeAskWithContext, takePendingAiAction, addContext, refreshContext, setActiveSessionId, setAiRequestPhase } from '../store.js'
+
 
 interface Props {
   sessionId?: string
   inputActions?: { setDraft(text: string): void }
-}
-
-const AI_VISIBLE_INTENTS: Record<string, (count: number) => string> = {
-  '改写': (count) => '改写选中的 ' + count + ' 个字，使表达更准确、自然。',
-  '精简': (count) => '精简选中的 ' + count + ' 个字，保留原意并去掉冗余。',
-  '扩写': (count) => '扩写选中的 ' + count + ' 个字，补充必要细节并保持原有语气。',
-  '学术化': (count) => '将选中的 ' + count + ' 个字改为更正式、严谨的表达。',
-  '解释': (count) => '解释选中的 ' + count + ' 个字，补充清晰易懂的背景。',
-  '提取要点': (count) => '提炼选中的 ' + count + ' 个字，整理为简洁的要点。',
-  '补充论证': (count) => '为选中的 ' + count + ' 个字补充理由、证据或反例。',
-  '检查逻辑': (count) => '检查选中的 ' + count + ' 个字并修正可能的逻辑问题。',
-}
-
-function buildVisibleAiIntent(action: AiActionRequest): string {
-  const count = Array.from(action.selectionText).length
-  if (action.operation === '自定义' && action.customInstruction) {
-    return '按以下要求处理选中的 ' + count + ' 个字：' + action.customInstruction
-  }
-  return AI_VISIBLE_INTENTS[action.operation]?.(count) ?? ('处理选中的 ' + count + ' 个字。')
 }
 
 export function InputButton(props: Props): React.ReactElement {
@@ -69,23 +50,27 @@ export function InputButton(props: Props): React.ReactElement {
       if (aiAction && props.inputActions && props.sessionId) {
         setActiveSessionId(props.sessionId)
         void queueAiAction(props.sessionId, {
-          visibleText: aiAction.visibleText ?? buildVisibleAiIntent(aiAction),
+          requestId: aiAction.requestId,
+          visibleText: aiAction.visibleText,
           operation: aiAction.operation,
           vaultId: aiAction.vaultId,
           path: aiAction.path,
-          selectionText: aiAction.selectionText,
-          startLine: aiAction.startLine,
+          selectionText: aiAction.selection,
+          startLine: aiAction.line,
           expectedHash: aiAction.expectedHash,
           customInstruction: aiAction.customInstruction,
           selectionStart: aiAction.selectionStart,
           selectionEnd: aiAction.selectionEnd,
         }).then((res) => {
           if (!res || !res.ok) {
+            setAiRequestPhase('cancelled')
             console.warn('[obsidian-workbench] 隐藏 AI 编辑上下文注入失败：' + (res?.message ?? ''))
             return
           }
-          props.inputActions?.setDraft(aiAction.visibleText ?? buildVisibleAiIntent(aiAction))
+          setAiRequestPhase('prepared')
+          props.inputActions?.setDraft(aiAction.visibleText)
         }).catch((error) => {
+          setAiRequestPhase('cancelled')
           console.warn('[obsidian-workbench] 隐藏 AI 编辑上下文注入失败：' + String((error as Error)?.message ?? error))
         })
       }

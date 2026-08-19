@@ -169,6 +169,25 @@ export const WORKSPACE_CSS = [
   '.obw-ai-toolbar-custom-input { min-width: 0; flex: 1; height: 26px; padding: 3px 7px; font-size: 11.5px; }',
   '.obw-ai-toolbar-warn { max-width: 260px; padding: 3px 6px; color: var(--dsw-alias-state-warn-primary, #d29922); font-size: 10.5px; line-height: 1.35; }',
 
+  // ── AI 编辑请求状态（Gate 2）──
+  '.obw-ai-request-status { flex: none; margin: 7px 10px 0; padding: 7px 9px; border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary, #79a9ff) 32%, var(--dsw-alias-border-l2, rgba(255,255,255,.16))); border-radius: 9px; background: color-mix(in srgb, var(--dsw-alias-brand-primary, #79a9ff) 7%, var(--dsw-alias-bg-layer-1, #1c1e24)); color: var(--dsw-alias-label-primary, #f4f4f5); font-size: 11px; animation: obw-status-in var(--obw-motion-fast, 120ms) var(--obw-ease-standard, cubic-bezier(.2,.8,.2,1)) both; }',
+  '.obw-ai-request-status[data-obw-ai-request-status="cancelled"] { border-color: var(--dsw-alias-border-l2, rgba(255,255,255,.16)); opacity: .72; }',
+  '.obw-ai-request-summary { display: flex; align-items: center; gap: 6px; min-height: 20px; }',
+  '.obw-ai-request-icon { color: var(--dsw-alias-brand-primary, #79a9ff); }',
+  '.obw-ai-request-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }',
+  '.obw-ai-request-count { color: var(--dsw-alias-label-tertiary, #8b8f98); font-size: 10px; }',
+  '.obw-ai-request-cancel { margin-left: auto; padding: 2px 7px; border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.16)); border-radius: 5px; background: transparent; color: var(--dsw-alias-label-secondary, #b8bbc2); cursor: pointer; font-size: 10px; }',
+  '.obw-ai-request-cancel:hover { color: var(--dsw-alias-label-primary, #f4f4f5); background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.18)); }',
+  '.obw-ai-request-details { margin-top: 5px; color: var(--dsw-alias-label-secondary, #b8bbc2); }',
+  '.obw-ai-request-details summary { cursor: pointer; user-select: none; color: var(--dsw-alias-brand-primary, #79a9ff); }',
+  '.obw-ai-request-visible { display: flex; gap: 6px; margin-top: 6px; line-height: 1.4; }',
+  '.obw-ai-request-detail-label { flex: none; color: var(--dsw-alias-label-tertiary, #8b8f98); }',
+  '.obw-ai-request-technical { display: grid; gap: 3px; margin: 6px 0 0; padding: 6px; border-radius: 6px; background: rgba(0,0,0,.16); font-size: 10px; }',
+  '.obw-ai-request-technical div { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 6px; }',
+  '.obw-ai-request-technical dt { color: var(--dsw-alias-label-tertiary, #8b8f98); }',
+  '.obw-ai-request-technical dd { min-width: 0; margin: 0; overflow-wrap: anywhere; font-family: ui-monospace, Menlo, monospace; }',
+  '.obw-ai-request-selection { max-height: 96px; overflow: auto; margin: 6px 0 0; padding: 6px; border-left: 2px solid color-mix(in srgb, var(--dsw-alias-brand-primary, #79a9ff) 65%, transparent); border-radius: 4px; background: rgba(0,0,0,.14); white-space: pre-wrap; word-break: break-word; font-size: 10.5px; }',
+
   // ── 紧凑 Proposal 审查（Gate 4）──
   '.obw-proposals { flex: none; max-height: min(280px, 35vh); overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 7px 10px 8px; border-bottom: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.1)); background: color-mix(in srgb, var(--dsw-alias-bg-layer-1, #1c1e24) 92%, var(--dsw-alias-brand-primary, #79a9ff)); }',
   '.obw-proposals-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 18px; color: var(--dsw-alias-label-primary, #f4f4f5); font-size: 11.5px; font-weight: 600; }',

@@ -148,7 +148,8 @@ test('buildMessage：snapshot 形式（notice 会被折叠，模型不可见）'
 test('隐藏 AI 编辑信封：结构化字段只进入 systemPrompt 渲染', () => {
   const bus = new ContextBus()
   bus.setAiAction('s1', {
-    visibleText: '改写选中的 4 个字，使表达更准确、自然。',
+    requestId: 'test-request',
+     visibleText: '改写选中的 4 个字，使表达更准确、自然。',
     operation: '改写',
     vaultId: 'v1',
     path: '案件/证据.md',

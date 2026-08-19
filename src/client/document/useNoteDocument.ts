@@ -4,12 +4,12 @@
  * 撤销 AI / 反链加载 / Outline 与标题定位 / markdown 渲染回调。
  * 视图（Header/Canvas/Editor/Aside）由 DocumentWorkspace 组合本 hook 的返回值渲染。
  */
-import React, { useEffect, useRef, useState, useCallback } from 'react'
+import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react'
 import { useSyncExternalStore } from 'react'
 import { apiGet, noteRawUrl, fileStateUrl, saveNote, fetchAttachment, enc, proposalsUrl, acceptProposal, rejectProposal, undoLastAiEdit, undoAiUrl } from '../api.js'
 import type { NoteRawData, ProposalView, UndoState } from '../api.js'
 import { getSnapshot, subscribe, toggleRight, readerBack, readerForward, setSelectionText, queueAskWithContext, setPendingAiAction, openNoteInReader, compareWithPrevious } from '../store.js'
-import type { AiActionRequest } from '../store.js'
+import { createAiRequestEnvelope } from '../ai-request.js'
 import { buildAskNoteCommand, buildAskHeadingCommand, buildAskSelectionCommand, headingRanges, headingRangeForLine } from '../ask-command.js'
 import type { HeadingRange } from '../ask-command.js'
 import type { RenderHandlers } from '../markdown/renderer.js'
@@ -435,18 +435,17 @@ export function useNoteDocument(): NoteDocument {
       return
     }
     setSelectionText(text)
-    setPendingAiAction({
+    setPendingAiAction(createAiRequestEnvelope({
       operation,
-      selectionText: text,
       vaultId: raw.vaultId,
       path: raw.relPath,
-      startLine: selectionLine(),
+      selection: text,
+      line: selectionLine(),
       selectionStart: selStart,
       selectionEnd: selEnd,
       expectedHash: raw.contentHash,
-      label: raw.relPath + '（' + operation + '）',
-    })
-    showToast('已生成「' + operation + '」指令：发送消息后模型将提交修改建议，确认后才写入。')
+    }))
+    showToast('已准备「' + operation + '」：输入框只显示自然语言意图，发送后模型将提交修改建议，确认后才写入。')
   }, [raw, dirty, showToast, selStart, selEnd, draft])
 
   const runCustom = useCallback((): void => {
@@ -466,20 +465,19 @@ export function useNoteDocument(): NoteDocument {
       return
     }
     setSelectionText(text)
-    setPendingAiAction({
+    setPendingAiAction(createAiRequestEnvelope({
       operation: '自定义',
-      selectionText: text,
       vaultId: raw.vaultId,
       path: raw.relPath,
-      startLine: selectionLine(),
+      selection: text,
+      line: selectionLine(),
       selectionStart: selStart,
       selectionEnd: selEnd,
       customInstruction: instruction,
       expectedHash: raw.contentHash,
-      label: raw.relPath + '（自定义指令）',
-    })
+    }))
     setCustomOp('')
-    showToast('已生成自定义指令：发送消息后模型将提交修改建议，确认后才写入。')
+    showToast('已准备自定义指令：输入框只显示自然语言意图，发送后模型将提交修改建议。')
   }, [raw, customOp, dirty, showToast, selStart, selEnd, draft])
 
   /** 浮动工具栏统一入口：以显式 text/line 发起 AI 操作（阅读/编辑共用）。 */
@@ -508,18 +506,16 @@ export function useNoteDocument(): NoteDocument {
     setSelectionText(trim)
     const opLabel = customInstruction ? '自定义' : operation
     const displayLabel = customInstruction ? '自定义指令' : operation
-    const action: AiActionRequest = {
+    setPendingAiAction(createAiRequestEnvelope({
       operation: opLabel,
-      selectionText: trim,
       vaultId: raw.vaultId,
       path: raw.relPath,
-      startLine: line,
+      selection: trim,
+      line,
+      customInstruction,
       expectedHash: raw.contentHash,
-      label: raw.relPath + '（' + displayLabel + '）',
-    }
-    if (customInstruction) action.customInstruction = customInstruction
-    setPendingAiAction(action)
-    showToast('已生成「' + displayLabel + '」指令：发送消息后模型将提交修改建议，确认后才写入。')
+    }))
+    showToast('已准备「' + displayLabel + '」：输入框只显示自然语言意图，发送后模型将提交修改建议。')
   }, [raw, dirty, showToast])
 
   const doAccept = useCallback((p: ProposalView): void => {
@@ -570,16 +566,15 @@ export function useNoteDocument(): NoteDocument {
         if (idx >= 0) line = raw.content.slice(0, idx).split('\n').length
       }
       setSelectionText(p.oldText)
-      setPendingAiAction({
+      setPendingAiAction(createAiRequestEnvelope({
         operation: p.reason || '改写',
-        selectionText: p.oldText,
         vaultId: p.vaultId,
-         path: p.path,
-        startLine: line,
+        path: p.path,
+        selection: p.oldText,
+        line,
         expectedHash: p.expectedHash,
-        label: p.path + '（重新生成：' + (p.reason || '改写') + '）',
-      })
-      showToast('已重新生成「' + (p.reason || '改写') + '」指令，请发送消息。')
+      }))
+      showToast('已重新准备「' + (p.reason || '改写') + '」：发送自然语言意图即可继续。')
     }).catch((e) => showToast(String((e as Error)?.message ?? e)))
   }, [dirty, raw, showToast])
 
@@ -611,35 +606,41 @@ export function useNoteDocument(): NoteDocument {
     return attempt(candidates)
   }, [raw])
 
-  const renderHandlers: RenderHandlers = {
-    onWikilink: (target, subpath) => {
-      if (!raw) return
-      const head = target || raw.relPath
-      void probeNotePath(head).then((resolved) => {
-        if (!resolved) {
-          showToast('未找到内部链接目标：' + (target || '当前笔记'))
-          return
-        }
-        openNoteInReader({ vaultId: raw.vaultId, vaultName: raw.vaultName, relPath: resolved, heading: subpath || undefined })
+  const onWikilink = useCallback((target: string, subpath?: string): void => {
+    if (!raw) return
+    const head = target || raw.relPath
+    void probeNotePath(head).then((resolved) => {
+      if (!resolved) {
+        showToast('未找到内部链接目标：' + (target || '当前笔记'))
+        return
+      }
+      openNoteInReader({ vaultId: raw.vaultId, vaultName: raw.vaultName, relPath: resolved, heading: subpath || undefined })
+    })
+  }, [probeNotePath, raw, showToast])
+
+  const resolveImage = useCallback((target: string): Promise<string | null> => {
+    if (!raw) return Promise.resolve(null)
+    return fetchAttachment(raw.vaultId, target)
+  }, [raw])
+
+  const resolveEmbed = useCallback((target: string, subpath?: string): Promise<string | '__cycle__' | null> => {
+    if (!raw) return Promise.resolve(null)
+    const key = raw.relPath
+    return probeNotePath(target || '').then((resolved) => {
+      if (!resolved) return null
+      if (resolved === key) return '__cycle__'
+      return apiGet(noteRawUrl(raw.vaultId, resolved)).then((d) => {
+        if (d && d.ok) return (d as NoteRawData).content
+        return null
       })
-    },
-    resolveImage: (target) => {
-      if (!raw) return Promise.resolve(null)
-      return fetchAttachment(raw.vaultId, target)
-    },
-    resolveEmbed: (target, subpath) => {
-      if (!raw) return Promise.resolve(null)
-      const key = raw.relPath
-      return probeNotePath(target || '').then((resolved) => {
-        if (!resolved) return null
-        if (resolved === key) return '__cycle__'
-        return apiGet(noteRawUrl(raw.vaultId, resolved)).then((d) => {
-          if (d && d.ok) return (d as NoteRawData).content
-          return null
-        })
-      })
-    },
-  }
+    })
+  }, [probeNotePath, raw])
+
+  const renderHandlers = useMemo<RenderHandlers>(() => ({
+    onWikilink,
+    resolveImage,
+    resolveEmbed,
+  }), [onWikilink, resolveEmbed, resolveImage])
 
   return {
     snap, openNote, raw, draft, dirty, saving, conflict, external, err, loading, backlinks, toast,

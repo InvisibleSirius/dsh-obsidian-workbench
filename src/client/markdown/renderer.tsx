@@ -42,6 +42,7 @@ export interface MarkdownReadProps {
 /** 递归嵌入的深度上限与首轮注记。 */
 export const EMBED_DEPTH_LIMIT = 4
 export const EMBED_CYCLE_MARK = '__cycle__'
+const EMPTY_VISITED: string[] = []
 
 /**
  * MarkdownReader：只渲染一个文档实体；递归 embed 通过 content/depth/visited 实现。
@@ -54,7 +55,7 @@ export function MarkdownReader(props: MarkdownReadProps): React.ReactElement {
     handlers,
     enableAnchors = true,
     depth = 0,
-    visited = [],
+    visited = EMPTY_VISITED,
   } = props
 
   const ctx: ComponentContext = useMemo(

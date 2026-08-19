@@ -18,7 +18,7 @@ export interface ReadingViewProps {
   showProperties?: boolean
 }
 
-export function MarkdownReadingView(props: ReadingViewProps): React.ReactElement {
+function MarkdownReadingViewContent(props: ReadingViewProps): React.ReactElement {
   const { content, vaultId, relPath, handlers, showProperties = true } = props
   const { hasFrontmatter, toLine } = useMemo(() => parseFrontmatterProperties(content ?? ''), [content])
 
@@ -32,3 +32,5 @@ export function MarkdownReadingView(props: ReadingViewProps): React.ReactElement
     ),
   )
 }
+
+export const MarkdownReadingView = React.memo(MarkdownReadingViewContent)

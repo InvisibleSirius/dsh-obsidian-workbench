@@ -84,6 +84,7 @@ export function enc(params: Record<string, string>): string {
 
 /** 通过会话 Context Bus 发送隐藏的 AI 编辑上下文；不进入 composer 草稿。 */
 export interface AiActionContextPayload {
+  requestId: string
   visibleText: string
   operation: string
   vaultId: string
@@ -101,6 +102,7 @@ export async function queueAiAction(session: string, action: AiActionContextPayl
     action: 'add_ai_action',
     vault_id: action.vaultId,
     ai_action: {
+      request_id: action.requestId,
       visible_text: action.visibleText,
       operation: action.operation,
       vault_id: action.vaultId,
@@ -112,6 +114,13 @@ export async function queueAiAction(session: string, action: AiActionContextPayl
       selection_start: action.selectionStart,
       selection_end: action.selectionEnd,
     },
+  })
+}
+
+export async function cancelAiAction(session: string, requestId: string): Promise<any> {
+  return apiPost('/obsidian-workbench/context' + enc({ session }), {
+    action: 'cancel_ai_action',
+    request_id: requestId,
   })
 }
 

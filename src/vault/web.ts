@@ -442,11 +442,13 @@ export function registerWebRoutes(scope: WebScope, service: VaultService, bus: C
     if (req.method === 'POST') {
       try {
         const body = JSON.parse(await readBody(req, 512 * 1024)) as {
-          action?: 'add' | 'add_ai_action' | 'remove' | 'clear'
+          action?: 'add' | 'add_ai_action' | 'cancel_ai_action' | 'remove' | 'clear'
+          request_id?: unknown
           vault_id?: string
           items?: { path: string; heading?: string; startLine?: number; endLine?: number; selectionText?: string }[]
           index?: number
           ai_action?: {
+            request_id?: unknown
             visible_text?: unknown
             operation?: unknown
             vault_id?: unknown
@@ -468,9 +470,17 @@ export function registerWebRoutes(scope: WebScope, service: VaultService, bus: C
           const entries = bus.remove(session, body.index ?? -1)
           return sendJson(res, 200, { ok: true, entries, totalChars: entries.reduce((acc, e) => acc + e.chars, 0) })
         }
+        if (body.action === 'cancel_ai_action') {
+          const requestId = typeof body.request_id === 'string' ? body.request_id : ''
+          if (!requestId) return sendJson(res, 400, { ok: false, code: 'invalid_request_id', message: '缺少 request_id' })
+          const cancelled = bus.cancelAiAction(session, requestId)
+          const entries = bus.list(session)
+          return sendJson(res, cancelled ? 200 : 404, { ok: cancelled, code: cancelled ? undefined : 'not_found', entries, totalChars: entries.reduce((acc, e) => acc + e.chars, 0) })
+        }
         if (body.action === 'add_ai_action') {
           const request = body.ai_action
           if (!request || typeof request !== 'object') return sendJson(res, 400, { ok: false, code: 'invalid_ai_action', message: '缺少 AI 编辑上下文。' })
+          const requestId = typeof request.request_id === 'string' ? request.request_id.trim() : ''
           const operation = typeof request.operation === 'string' ? request.operation.trim() : ''
           const allowedOperations = new Set(['改写', '精简', '扩写', '学术化', '解释', '提取要点', '补充论证', '检查逻辑', '自定义'])
           if (!allowedOperations.has(operation)) return sendJson(res, 400, { ok: false, code: 'invalid_operation', message: '不支持的 AI 操作。' })
@@ -478,8 +488,8 @@ export function registerWebRoutes(scope: WebScope, service: VaultService, bus: C
           const selectionText = typeof request.selection_text === 'string' ? request.selection_text : ''
           const expectedHash = typeof request.expected_hash === 'string' ? request.expected_hash.trim() : ''
           const startLine = typeof request.start_line === 'number' ? request.start_line : Number(request.start_line)
-          if (!path || !selectionText.trim() || !expectedHash || !Number.isInteger(startLine) || startLine < 1) {
-            return sendJson(res, 400, { ok: false, code: 'invalid_ai_action', message: 'AI 编辑上下文缺少有效的 path、选中文本、行号或 expected_hash。' })
+          if (!requestId || !path || !selectionText.trim() || !expectedHash || !Number.isInteger(startLine) || startLine < 1) {
+            return sendJson(res, 400, { ok: false, code: 'invalid_ai_action', message: 'AI 编辑上下文缺少有效的 request_id、path、选中文本、行号或 expected_hash。' })
           }
           const requestedVaultId = typeof request.vault_id === 'string' ? request.vault_id : body.vault_id ?? ''
           const vault = requestedVaultId ? service.vaultById(requestedVaultId) : service.activeVault()
@@ -498,6 +508,7 @@ export function registerWebRoutes(scope: WebScope, service: VaultService, bus: C
             ? request.selection_end
             : undefined
           const action: AiRequestEnvelope = {
+             requestId,
             visibleText: typeof request.visible_text === 'string' ? request.visible_text.slice(0, 4000) : operation,
             operation,
             vaultId: vault.id,
@@ -511,7 +522,6 @@ export function registerWebRoutes(scope: WebScope, service: VaultService, bus: C
             hiddenInstructions: '只为这次用户选区创建待审查的修改建议。仅调用 obsidian_propose_edit；不要调用 obsidian_save_note、obsidian_write 或任何直接写盘工具。使用 request_json 中的 vaultId、path、selectionText 与 expectedHash；old_text 必须逐字等于 selectionText，reason 使用 operation，改写结果放入 new_text。创建建议后停止，不要声称文件已经修改。',
             createdAt: Date.now(),
           }
-          bus.add(session, entry)
           bus.setAiAction(session, action)
           const entries = bus.list(session)
           return sendJson(res, 200, { ok: true, entries, totalChars: entries.reduce((acc, e) => acc + e.chars, 0), budgetChars: service.config().maxContextChars })

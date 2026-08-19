@@ -21,6 +21,9 @@ export interface ContextEntry {
   truncated: boolean
   citation: string
   addedAt: number
+  /** Technical AI action context is hidden from the visible chip row. */
+  hidden?: boolean
+  requestId?: string
 }
 
 /**
@@ -29,6 +32,7 @@ export interface ContextEntry {
  * 而是随会话 systemPrompt 发送，在第 1 步完成后消费。
  */
 export interface AiRequestEnvelope {
+  requestId: string
   visibleText: string
   operation: string
   vaultId: string
@@ -103,6 +107,17 @@ export class ContextBus {
     return action
   }
 
+  /** Cancel only the matching hidden AI request and its paired hidden note entry. */
+  cancelAiAction(sessionId: string, requestId: string): boolean {
+    const action = this.getAiAction(sessionId)
+    if (!action || action.requestId !== requestId) return false
+    this.pendingAiActions.delete(sessionId)
+    const entries = this.list(sessionId).filter((entry) => entry.requestId !== requestId)
+    if (entries.length) this.pending.set(sessionId, entries)
+    else this.pending.delete(sessionId)
+    return true
+  }
+
   /** agent/inbox/inserted 时取走全部待注入条目。 */
   take(sessionId: string): ContextEntry[] {
     const current = this.list(sessionId)
@@ -167,6 +182,7 @@ export function renderContextText(entries: ContextEntry[]): string {
  */
 export function renderAiActionText(action: AiRequestEnvelope): string {
   const payload = JSON.stringify({
+    requestId: action.requestId,
     visibleText: action.visibleText,
     operation: action.operation,
     vaultId: action.vaultId,

@@ -4,6 +4,11 @@
  */
 import { apiGet, apiPost } from './api.js'
 import type { WorkbenchState } from './api.js'
+import type { AiRequestEnvelope, AiRequestPhase, AiRequestStatus } from './ai-request.js'
+
+export type { AiRequestEnvelope, AiRequestPhase, AiRequestStatus }
+
+export type AiActionRequest = AiRequestEnvelope
 
 export interface OpenNoteRef {
   vaultId: string
@@ -26,31 +31,10 @@ export interface ContextEntryView {
   truncated: boolean
   citation: string
   addedAt: number
+  hidden?: boolean
+  requestId?: string
 }
 
-export interface AiActionRequest {
-  /** 操作类型：改写/精简/扩写/学术化/解释/提取要点/补充论证/检查逻辑/自定义 */
-  operation: string
-  /** 用户可见的自然语言意图（技术字段不会进入 composer）。 */
-  visibleText?: string
-  /** 选中的原文（必须与编辑器选区逐字一致） */
-  selectionText: string
-  /** 选区所在 Vault id（仅通过会话 Context Bus 提供给模型）。 */
-  vaultId: string
-  /** 选区所在笔记相对路径 */
-  path: string
-  /** 选区起始行（1-based，估算） */
-  startLine: number
-  /** 选区字符偏移（供 Proposal 工具可选使用）。 */
-  selectionStart?: number
-  selectionEnd?: number
-  /** 自定义指令（仅 operation==='custom' 时非空） */
-  customInstruction?: string
-  /** 笔记当前 contentHash（接受时冲突校验） */
-  expectedHash: string
-  /** 兼容旧日志/调试标识，不用于用户可见 composer。 */
-  label: string
-}
 
 export interface ContextAddItem {
   path: string
@@ -98,7 +82,8 @@ export interface WorkbenchSnapshot {
   contextBudget: number
   selectionText: string
   pendingAskWithContext: AskWithContextRequest | null
-  pendingAiAction: AiActionRequest | null
+  pendingAiAction: AiRequestEnvelope | null
+  aiRequestStatus: AiRequestStatus | null
   activeSessionId: string
   version: number
 }
@@ -151,6 +136,7 @@ let snapshot: WorkbenchSnapshot = {
   selectionText: '',
   pendingAskWithContext: null,
   pendingAiAction: null,
+  aiRequestStatus: null,
   activeSessionId: '',
   version: 0,
 }
@@ -290,17 +276,39 @@ export function takeAskWithContext(): AskWithContextRequest | null {
   return req
 }
 
-/** root scope 组件请求“AI 编辑操作”：由 session scope 组件消费并填入明确指令（绝不直接写文件）。 */
-export function setPendingAiAction(action: AiActionRequest): void {
-  snapshot = { ...snapshot, pendingAiAction: action }
+/** root scope 组件请求“AI 编辑操作”：只入队结构化信封，不把技术字段写入 composer。 */
+export function setPendingAiAction(action: AiRequestEnvelope): void {
+  snapshot = {
+    ...snapshot,
+    pendingAiAction: action,
+    aiRequestStatus: { envelope: action, phase: 'queued' },
+  }
   emit()
 }
 
-export function takePendingAiAction(): AiActionRequest | null {
+export function takePendingAiAction(): AiRequestEnvelope | null {
   const action = snapshot.pendingAiAction
-  if (action) snapshot = { ...snapshot, pendingAiAction: null }
+  if (action) {
+    snapshot = {
+      ...snapshot,
+      pendingAiAction: null,
+      aiRequestStatus: { envelope: action, phase: 'prepared' },
+    }
+  }
   emit()
   return action
+}
+
+export function setAiRequestPhase(phase: AiRequestPhase): void {
+  if (!snapshot.aiRequestStatus) return
+  snapshot = { ...snapshot, aiRequestStatus: { ...snapshot.aiRequestStatus, phase } }
+  emit()
+}
+
+export function clearAiRequestStatus(): void {
+  if (!snapshot.aiRequestStatus && !snapshot.pendingAiAction) return
+  snapshot = { ...snapshot, pendingAiAction: null, aiRequestStatus: null }
+  emit()
 }
 
 export async function activateVault(id: string): Promise<void> {

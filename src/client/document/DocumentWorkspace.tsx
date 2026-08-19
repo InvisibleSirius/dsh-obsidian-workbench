@@ -7,7 +7,7 @@
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { useSyncExternalStore } from 'react'
-import { getSnapshot, subscribe, setRightWidth, setAsideTab, toggleAside, setFocused } from '../store.js'
+import { getSnapshot, subscribe, setRightWidth, setAsideTab, toggleAside, setFocused, clearAiRequestStatus } from '../store.js'
 import { useNoteDocument, computeDiff } from './useNoteDocument.js'
 import { DocumentHeader } from './DocumentHeader.js'
 import { OutlinePanel } from './OutlinePanel.js'
@@ -18,7 +18,9 @@ import MarkdownEditor, { MarkdownEditorHandle } from './MarkdownEditor.js'
 import { AiSelectionToolbar } from './AiSelectionToolbar.js'
 import type { ToolbarBounds, ToolbarRect } from './AiSelectionToolbar.js'
 import type { ProposalView } from '../api.js'
-import type { NoteRawData } from '../api.js'
+import { cancelAiAction } from '../api.js'
+import { useReadingSelection } from './useReadingSelection.js'
+import type { ReadingSelectionController, ReadingSelectionSnapshot } from './useReadingSelection.js'
 
 /** 画布最大宽度（阅读舒适度）。 */
 const CANVAS_MAX = 820
@@ -32,57 +34,27 @@ export type SelectionAnchor = {
 
 type SelectionGeometry = Omit<SelectionAnchor, 'source'>
 
-/** 将 DOM 可见选区映射回原始 Markdown；优先使用逐字匹配，避免 Proposal old_text 漂移。 */
-function readWindowSelection(raw: NoteRawData | null, canvas: HTMLElement | null): SelectionGeometry | null {
-  if (!raw || !canvas) return null
-  const selection = window.getSelection()
-  if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return null
-  const range = selection.getRangeAt(0)
-  if (!canvas.contains(range.commonAncestorContainer)) return null
-  const visible = selection.toString()
-  const trimmed = visible.trim()
-  if (!trimmed) return null
-  const text = raw.content.includes(visible)
-    ? visible
-    : raw.content.includes(trimmed)
-      ? trimmed
-      : trimmed
-  const index = raw.content.indexOf(text)
-  const rect = range.getBoundingClientRect()
-  if (!rect || (!rect.width && !rect.height)) return null
-  return {
-    text,
-    line: index >= 0 ? raw.content.slice(0, index).split('\n').length : 1,
-    rect: { top: rect.top, left: rect.left + rect.width / 2, height: Math.max(1, rect.height) },
-  }
-}
-
-/** 阅读画布：正文居中 + 滚动 + 标题锚点；选区锚点由 Workspace 统一管理。 */
-function ReadingCanvas(props: { doc: ReturnType<typeof useNoteDocument>; onSelection(anchor: SelectionGeometry | null): void }): React.ReactElement {
+/** 阅读画布：正文居中 + 滚动 + 标题锚点；原生选区由独立控制器管理。 */
+function ReadingCanvas(props: {
+  doc: ReturnType<typeof useNoteDocument>
+  onSelection(anchor: SelectionGeometry | null): void
+  onController?(controller: ReadingSelectionController | null): void
+}): React.ReactElement {
   const { doc } = props
   const canvasRef = useRef<HTMLDivElement | null>(null)
-
-  const captureSelection = useCallback((): void => {
-    const next = readWindowSelection(doc.raw, canvasRef.current)
-    if (!next) {
-      props.onSelection(null)
-      return
-    }
-    doc.setSelectionTextExternal(next.text)
-    props.onSelection(next)
-  }, [doc.raw, doc.setSelectionTextExternal, props.onSelection])
-
-  useEffect(() => {
-    props.onSelection(null)
-  }, [doc.raw?.contentHash, doc.openNote?.relPath, props.onSelection])
-
-  useEffect(() => {
-    const updatePosition = (): void => {
-      if (window.getSelection()?.isCollapsed === false) captureSelection()
-    }
-    window.addEventListener('resize', updatePosition)
-    return () => window.removeEventListener('resize', updatePosition)
-  }, [captureSelection])
+  const onNativeSelectionChange = useCallback((next: ReadingSelectionSnapshot | null): void => {
+    props.onSelection(next ? {
+      text: next.text,
+      line: next.line,
+      rect: next.anchorRect,
+    } : null)
+  }, [props.onSelection])
+  const selection = useReadingSelection({
+    raw: doc.raw,
+    canvasRef,
+    onController: props.onController,
+    onChange: onNativeSelectionChange,
+  })
 
   return React.createElement('div', {
     className: 'obw-canvas',
@@ -90,9 +62,9 @@ function ReadingCanvas(props: { doc: ReturnType<typeof useNoteDocument>; onSelec
       canvasRef.current = el
       doc.scrollRef.current = el
     },
-    onMouseUp: () => window.setTimeout(captureSelection, 0),
-    onKeyUp: captureSelection,
-    onScroll: captureSelection,
+    onPointerDown: selection.onPointerDown,
+    onPointerUp: selection.onPointerUp,
+    onScroll: selection.onScroll,
   },
     doc.loading ? React.createElement('div', { className: 'obw-canvas-state' }, '读取中…')
       : doc.err ? React.createElement('div', { className: 'obw-canvas-state obw-canvas-error' }, doc.err)
@@ -304,7 +276,7 @@ function SplitCanvas(props: { doc: ReturnType<typeof useNoteDocument>; editorHan
     window.requestAnimationFrame(() => {
       const rect = editorHandle.current?.getSelectionRect()
       if (!rect) return
-      const next = { text, line: doc.draft.slice(0, start).split('\\n').length, rect }
+      const next = { text, line: doc.draft.slice(0, start).split('\n').length, rect }
       selectionRef.current = next
       doc.setSelectionTextExternal(text)
       props.onSelection(next)
@@ -414,6 +386,46 @@ function Aside(props: { doc: ReturnType<typeof useNoteDocument>; scroller: HTMLE
   )
 }
 
+/** Compact, document-local status for a queued AI request; technical details stay collapsed. */
+function AiRequestStatusCard(props: { status: ReturnType<typeof getSnapshot>['aiRequestStatus']; sessionId: string }): React.ReactElement | null {
+  const status = props.status
+  if (!status) return null
+  const envelope = status.envelope
+  const phaseLabel = status.phase === 'queued' ? '等待注入上下文' : status.phase === 'cancelled' ? '已取消' : '已准备发送'
+  return React.createElement('section', {
+    className: 'obw-ai-request-status',
+    'data-obw-ai-request-status': status.phase,
+    'aria-label': 'AI 编辑请求状态',
+  },
+    React.createElement('div', { className: 'obw-ai-request-summary' },
+      React.createElement('span', { className: 'obw-ai-request-icon', 'aria-hidden': true }, '✦'),
+      React.createElement('span', { className: 'obw-ai-request-label' }, envelope.operation + ' · ' + phaseLabel),
+      React.createElement('span', { className: 'obw-ai-request-count' }, Array.from(envelope.selection).length + ' 字'),
+      status.phase !== 'cancelled' && React.createElement('button', {
+        type: 'button',
+        className: 'obw-ai-request-cancel',
+        onClick: () => {
+          if (props.sessionId) void cancelAiAction(props.sessionId, envelope.requestId).catch(() => {})
+          clearAiRequestStatus()
+        },
+      }, '取消'),
+    ),
+    React.createElement('details', { className: 'obw-ai-request-details' },
+      React.createElement('summary', null, '查看发送内容'),
+      React.createElement('div', { className: 'obw-ai-request-visible' },
+        React.createElement('span', { className: 'obw-ai-request-detail-label' }, '用户意图'),
+        React.createElement('span', null, envelope.visibleText),
+      ),
+      React.createElement('dl', { className: 'obw-ai-request-technical' },
+        React.createElement('div', null, React.createElement('dt', null, '请求'), React.createElement('dd', null, envelope.requestId)),
+        React.createElement('div', null, React.createElement('dt', null, '位置'), React.createElement('dd', null, envelope.path + ' · 第 ' + envelope.line + ' 行')), 
+        React.createElement('div', null, React.createElement('dt', null, '校验'), React.createElement('dd', null, envelope.expectedHash)),
+      ),
+      React.createElement('pre', { className: 'obw-ai-request-selection' }, envelope.selection),
+    ),
+  )
+}
+
 /** DocumentWorkspace 根组件：由 Workbench 右侧渲染。 */
 export function DocumentWorkspace(): React.ReactElement {
   const doc = useNoteDocument()
@@ -422,6 +434,11 @@ export function DocumentWorkspace(): React.ReactElement {
   const [selectionAnchor, setSelectionAnchor] = useState<SelectionAnchor | null>(null)
   const editorHandle = useRef<MarkdownEditorHandle | null>(null)
   const containerRef = useRef<HTMLDivElement | null>(null)
+  const readingSelectionControllerRef = useRef<ReadingSelectionController | null>(null)
+
+  const onReadingSelectionController = useCallback((controller: ReadingSelectionController | null): void => {
+    readingSelectionControllerRef.current = controller
+  }, [])
 
   const onReadingSelection = useCallback((anchor: SelectionGeometry | null): void => {
     setSelectionAnchor(anchor ? { ...anchor, source: 'reading' } : null)
@@ -444,6 +461,7 @@ export function DocumentWorkspace(): React.ReactElement {
 
   // 模式/笔记切换时关闭旧选区，避免把旧文本提交到新笔记。
   useEffect(() => {
+    readingSelectionControllerRef.current?.clear()
     setSelectionAnchor(null)
   }, [snap.docMode, snap.openNote?.vaultId, snap.openNote?.relPath])
 
@@ -466,7 +484,7 @@ export function DocumentWorkspace(): React.ReactElement {
     ? React.createElement(EditCanvas, { doc, editorHandle, selectionAnchor, onSelection: onEditingSelection })
     : mode === 'split'
       ? React.createElement(SplitCanvas, { doc, editorHandle, selectionAnchor, onSelection: onSplitSelection })
-      : React.createElement(ReadingCanvas, { doc, onSelection: onReadingSelection })
+      : React.createElement(ReadingCanvas, { doc, onSelection: onReadingSelection, onController: onReadingSelectionController })
   const bodyRect = containerRef.current?.querySelector('.obw-doc-body')?.getBoundingClientRect()
   const toolbarBounds: ToolbarBounds | undefined = bodyRect ? {
     top: bodyRect.top + 6,
@@ -481,6 +499,7 @@ export function DocumentWorkspace(): React.ReactElement {
     style: snap.focused ? {} : { width },
   },
     React.createElement(DocumentHeader, { doc, snap }),
+    React.createElement(AiRequestStatusCard, { status: snap.aiRequestStatus, sessionId: snap.activeSessionId }),
     React.createElement(ProposalStack, { doc }),
     selectionAnchor && React.createElement(AiSelectionToolbar, {
       selection: selectionAnchor.text,
@@ -490,7 +509,7 @@ export function DocumentWorkspace(): React.ReactElement {
       source: selectionAnchor.source,
       onAction: (operation) => doc.runAiOnSelection(operation, selectionAnchor.text, selectionAnchor.line),
       onCustom: (instruction) => doc.runAiOnSelection('自定义', selectionAnchor.text, selectionAnchor.line, instruction),
-      onClose: () => setSelectionAnchor(null),
+      onClose: () => { readingSelectionControllerRef.current?.clear(); setSelectionAnchor(null) },
     }),
     doc.toast && React.createElement('div', { className: 'obw-toast', role: 'status', 'aria-live': 'polite' }, doc.toast),
      React.createElement('div', { className: 'obw-doc-body' },
