@@ -21,9 +21,10 @@ function IconBtn(props: {
   active?: boolean
   children?: React.ReactNode
   label?: string
+  className?: string
 }): React.ReactElement {
   return React.createElement('button', {
-    className: 'obw-tb-btn' + (props.active ? ' obw-tb-btn-active' : '') + (props.label ? ' obw-tb-btn-text' : ''),
+    className: 'obw-tb-btn' + (props.active ? ' obw-tb-btn-active' : '') + (props.label ? ' obw-tb-btn-text' : '') + (props.className ? ' ' + props.className : ''),
     type: 'button',
     title: props.title,
     'aria-label': props.title,
@@ -79,6 +80,9 @@ function MoreMenu(props: { doc: NoteDocument; snap: WorkbenchSnapshot }): React.
     { label: '复制定位', icon: React.createElement(IconLink, { size: 15 }), onClick: () => props.doc.copyLocator(), disabled: !props.doc.raw },
     { label: '重新加载', icon: React.createElement(IconRefresh, { size: 15 }), onClick: () => props.doc.reloadFromDisk(true), disabled: !props.doc.raw, title: '放弃未保存修改并重载磁盘内容' },
     { label: '撤销 AI 修改', icon: React.createElement(IconUndoI, { size: 15 }), onClick: () => props.doc.doUndoAi(), disabled: !props.doc.undoState.available, title: props.doc.undoState.available ? '撤销最近一次 AI 修改（仅一次）' : '没有可撤销的 AI 修改' },
+    { label: props.snap.asideOpen ? '收起辅助栏' : '展开辅助栏', icon: React.createElement(IconList, { size: 15 }), onClick: () => toggleAside(), title: '目录 / 反向链接 / 属性' },
+    { label: '在 Obsidian 打开', icon: React.createElement(IconExternal, { size: 15 }), onClick: () => props.doc.raw && openInObsidian(props.doc.raw.vaultName, props.doc.raw.relPath), disabled: !props.doc.raw },
+    { label: props.snap.focused ? '退出 Focus' : 'Focus 专注模式', icon: React.createElement(props.snap.focused ? IconUnfocus : IconFocus, { size: 15 }), onClick: () => setFocused(!props.snap.focused) },
   ]
 
   return React.createElement('div', { ref, className: 'obw-more' + (open ? ' obw-more-open' : '') },
@@ -150,21 +154,25 @@ export function DocumentHeader(props: { doc: NoteDocument; snap: WorkbenchSnapsh
     React.createElement('div', { className: 'obw-docbar-end' },
       React.createElement(IconBtn, {
         title: '询问当前笔记',
+        className: 'obw-header-optional obw-header-ask',
         disabled: !raw,
         onClick: () => doc.askNote(),
       }, React.createElement(IconBot, { size: 15 })),
       React.createElement(IconBtn, {
         title: (snap.asideOpen ? '收起' : '展开') + '辅助栏（目录 / 反向链接 / 属性）',
+        className: 'obw-header-optional obw-header-aside',
         active: snap.asideOpen,
         onClick: () => toggleAside(),
       }, React.createElement(IconList, {})),
       React.createElement(IconBtn, {
         title: '在 Obsidian 打开',
+        className: 'obw-header-optional obw-header-external',
         disabled: !raw,
         onClick: () => raw && openInObsidian(raw.vaultName, raw.relPath),
       }, React.createElement(IconExternal, {})),
       React.createElement(IconBtn, {
         title: snap.focused ? '退出 Focus（Esc）' : 'Focus 专注模式',
+        className: 'obw-header-optional obw-header-focus',
         active: snap.focused,
         onClick: () => setFocused(!snap.focused),
       }, snap.focused ? React.createElement(IconUnfocus, {}) : React.createElement(IconFocus, {})),

@@ -216,7 +216,7 @@ export function setLeftWidth(width: number): void {
 }
 
 export function setRightWidth(width: number): void {
-  const w = Math.min(Math.max(width, 560), 760)
+  const w = Math.min(Math.max(width, 560), 960)
   snapshot = { ...snapshot, rightWidth: w }
   try { localStorage.setItem(LS_RIGHT_WIDTH, String(w)) } catch { /* 忽略 */ }
   emit()
