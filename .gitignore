@@ -2,6 +2,7 @@ node_modules/
 lib/
 *.tgz
 fixtures/vault/*.md
+fixtures/vault-editor/*.dshbak-*
 .DS_Store
 
 # 会话工具产物与生产备份不入 git

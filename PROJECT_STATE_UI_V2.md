@@ -5,7 +5,7 @@ Document Workspace V2 重构 —— 阶段进度与门禁状态。
 ```yaml
 base_commit: 777f155
 branch: feature/document-workspace-v2
-current_gate: final-regression
+current_gate: complete
 last_completed_gate: gate5-qna-visual
 last_test_command: CI=true npm_config_cache=/tmp/dsh-obw-npm-cache node --test --test-timeout=30000 test/*.test.mjs
 last_exit_code: 0
@@ -22,7 +22,7 @@ gate5_visual_evidence: recovery/ui-v2/gate5-visual/visual.json
 gate5_qna_acceptance: 24/24
 gate5_qna_evidence: recovery/gate5-evidence/gate5.json
 gate5_qna_screenshots: recovery/gate5-evidence/{01-q1-note,02-q2-heading,03-q3-selection,04-cite-open}.png
-next_action: "完成最终回归、构建 1.1.0-alpha.1（不发布）并提交"
+next_action: "Gate 4—5 与最终回归已完成；不发布，等待后续发布决策"
 production_3080_untouched: true
 real_vault_connected: false
 ```
@@ -59,7 +59,7 @@ Vault=fixtures/vault-editor
 | 3    | CodeMirror 编辑器 + 分屏预览 | 完成 |
 | 4    | AI 笔记内交互（浮动工具栏 + Proposal 审查） | 完成（31/31） |
 | 5    | 完整视觉与功能验收 | 完成（视觉 11/11；问答 24/24） |
-| 终    | 全量回归 + 文档 + 1.1.0-alpha.1 构建（不发布） | 进行中 |
+| 终    | 全量回归 + 文档 + 1.1.0-alpha.1 构建（不发布） | 完成 |
 
 ## 纪律
 
