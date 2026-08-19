@@ -5,18 +5,18 @@
 ```yaml
 baseline_commit: 12c31be  # fix(layout-v3): reflow conversation and composer around docked workspace
 current_branch: feature/workspace-interaction-v3
-current_phase: Interaction Architecture V3 — Gate 3 complete; Gate 4 is next
+current_phase: Interaction Architecture V3 — Gate 4 complete; Gate 5 is next
 phase_status:
   interaction_v3_gate1_layout: done  # 12c31be; geometry and real-size evidence preserved
   interaction_v3_gate2_ai_request: done  # visible intent + hidden Context Bus envelope
   interaction_v3_gate3_layers: done  # unified z tokens, bounded toolbar/popover, Esc/outside dismissal
-  interaction_v3_gate4_motion: pending
+  interaction_v3_gate4_motion: done  # 80/120/200/240ms, reduced-motion, status/proposal transitions
   interaction_v3_gate5_visual: pending
-last_completed_gate: Interaction V3 Gate 3
-last_successful_command: typecheck + lint/build + real-browser dev-gate3-layers 9/9
+last_completed_gate: Interaction V3 Gate 4
+last_successful_command: typecheck/lint + 115/115 tests + real-browser motion/reduced-motion 12/12
 last_exit_code: 0
 current_blocker: 无
-next_action: commit Gate 3, then implement Gate 4 motion tokens, transitions, and reduced-motion behavior
+next_action: commit Gate 4, then complete Gate 5 visual matrix at 1280×800 / 1440×900 / 1680×950 / 1920×1080
 # historical release note: production 3080 was intentionally left untouched
 wip_patch: none
 recovery_audit:
@@ -37,8 +37,16 @@ production_profile_untouched: VERIFIED
 - 统一层级 token：dock 20、sticky 30、selection 40、popover 50、modal 60、toast 70；移除 AI/More 的 1700/1900 高 z-index 补丁，Composer 未参与竞争。
 - Selection Toolbar 以文档正文矩形为边界，按上下空间自动翻转；More 面板在正文边界内，Esc 与外部点击均关闭。
 - Proposal 保持在文档 dock，真实 1440×900 验收高度 194/900，约 21.6%，未超过 35%。笔记切换继续由现有 Workspace 卸载清理旧浮层。
-- 真实浏览器验收：`scripts/dev-gate3-layers.mjs` 9/9 PASS；证据 `recovery/interaction-v3/gate3-layers/gate3.json` 与 3 张截图。
-- 下一步：Gate 4 动画与 reduced-motion。
+- 真实浏览器验收：`scripts/dev-gate3-layers.mjs` Gate 3 几何与层级检查通过；证据 `recovery/interaction-v3/gate3-layers/gate3.json`。
+
+## Interaction Architecture V3 — Gate 4（2026-08-19）
+
+- Motion tokens 固定为 80ms instant、120ms fast、200ms panel、240ms focus，标准 easing `cubic-bezier(.2,.8,.2,1)`。
+- 仅为 dock/track、Focus、Selection Toolbar、Proposal、保存/撤销/冲突状态提供轻量位移/透明度过渡；移除 skeleton pulse，避免无关动画与 scale/glow。
+- 新增 `.obw-toast` 承载保存/撤销反馈；层级为 toast=70。Focus 使用 240ms，Toolbar/状态使用 120ms，Proposal 使用 200ms。
+- `prefers-reduced-motion: reduce` 对 grid/dock/toolbar/status/Proposal 关闭 transition/animation，并关闭平滑滚动。
+- 真实浏览器验收：`scripts/dev-gate3-layers.mjs` 12/12 PASS（含 reduced-motion、Focus 240ms）；证据 `recovery/interaction-v3/gate4-motion/gate4.json` 与 5 张截图。
+- 下一步：Gate 5 四种 viewport 的状态矩阵视觉验收。
 
 ## Interaction Architecture V3 — Gate 2（2026-08-19）
 

@@ -138,7 +138,12 @@ async function geometry() {
       toolbar: toolbar ? { rect: rect('.obw-ai-toolbar'), z: t.zIndex, position: t.position } : null,
       more: more ? { rect: rect('.obw-ai-toolbar-more-panel'), z: p.zIndex } : null,
       proposal: proposal ? { rect: rect('.obw-proposals'), maxHeight: getComputedStyle(proposal).maxHeight } : null,
-      layers: { dock: d?.zIndex ?? null, sticky: r?.zIndex ?? null, selection: t?.zIndex ?? null, popover: p?.zIndex ?? null },
+      motion: {
+         drawerTransition: d?.transitionDuration ?? null,
+         toolbarAnimation: t?.animationDuration ?? null,
+         proposalAnimation: proposal ? getComputedStyle(proposal.querySelector('.obw-proposal-compact') || proposal).animationDuration : null,
+       },
+       layers: { dock: d?.zIndex ?? null, sticky: r?.zIndex ?? null, selection: t?.zIndex ?? null, popover: p?.zIndex ?? null },
       frameTokens: frame ? {
         dock: getComputedStyle(frame).getPropertyValue('--obw-z-dock').trim(),
         sticky: getComputedStyle(frame).getPropertyValue('--obw-z-sticky').trim(),
@@ -178,7 +183,9 @@ async function run() {
   check('Composer 不参与高 z-index 竞争', !first.toolbar || Number(first.toolbar.z) === 40)
   const selectionInside = first.toolbar && first.body && first.toolbar.rect.left >= first.body.left && first.toolbar.rect.right <= first.body.right && first.toolbar.rect.top >= first.body.top && first.toolbar.rect.bottom <= first.body.bottom
   check('AI Toolbar 受文档正文矩形约束', !!selectionInside, JSON.stringify({ toolbar: first.toolbar?.rect, body: first.body }))
-  await screenshot('01-selection-toolbar.png')
+  const motionOk = first.motion?.drawerTransition?.includes('0.2s') && first.motion?.toolbarAnimation === '0.12s'
+   check('Motion token 使用 120ms Toolbar / 200ms Dock', !!motionOk, JSON.stringify(first.motion))
+   await screenshot('01-selection-toolbar.png')
 
   await click('.obw-ai-more-toggle')
   await sleep(250)
@@ -186,6 +193,21 @@ async function run() {
   const moreInside = first.more && first.body && first.more.rect.left >= first.body.left && first.more.rect.right <= first.body.right && first.more.rect.top >= first.body.top && first.more.rect.bottom <= first.body.bottom
   check('More 菜单使用 popover token 且不被正文边界裁切', !!moreInside && Number(first.more.z) === 50, JSON.stringify(first.more))
   await screenshot('02-selection-toolbar-more.png')
+   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+   await sleep(100)
+   const reduced = await evaluate(`(() => {
+     const frame = document.querySelector('[data-shell-overlay]')?.parentElement
+     const drawer = document.querySelector('.obw-drawer-right')
+     const toolbar = document.querySelector('.obw-ai-toolbar')
+     return {
+       grid: frame ? getComputedStyle(frame).transitionDuration : '',
+       drawer: drawer ? getComputedStyle(drawer).transitionDuration : '',
+       toolbar: toolbar ? getComputedStyle(toolbar).animationDuration : '',
+     }
+   })()`)
+   check('prefers-reduced-motion 关闭非必要动画', reduced.grid === '0s' && reduced.drawer === '0s' && reduced.toolbar === '0s', JSON.stringify(reduced))
+   await screenshot('04-reduced-motion.png')
+   await send('Emulation.setEmulatedMedia', { features: [] })
   await evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); true")
   await sleep(120)
   check('Esc 关闭选区工具栏/More', !(await evaluate('!!document.querySelector(".obw-ai-toolbar")')))
@@ -194,6 +216,17 @@ async function run() {
   await evaluate("document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 2, clientY: 2 })); true")
   await sleep(120)
   check('点击外部关闭选区工具栏', !(await evaluate('!!document.querySelector(".obw-ai-toolbar")')))
+
+  await click('button[title="Focus 专注模式"]')
+  await sleep(120)
+  const focusMotion = await evaluate(`(() => {
+    const drawer = document.querySelector('.obw-drawer-right')
+    return { focused: !!drawer?.classList.contains('obw-drawer-focus'), transition: drawer ? getComputedStyle(drawer).transitionDuration : '' }
+  })()`)
+  check('Focus 使用 240ms motion 且保持文档 dock', focusMotion.focused && focusMotion.transition.includes('0.24s'), JSON.stringify(focusMotion))
+  await screenshot('05-focus-motion.png')
+  await evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); true")
+  await sleep(180)
 
   // 触发一次真实 UI AI 操作，只为让 DocumentWorkspace 绑定当前 session；不发送模型请求。
   await selectReadingText(); await sleep(400)

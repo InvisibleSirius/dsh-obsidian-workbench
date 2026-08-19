@@ -33,7 +33,7 @@ export const WORKSPACE_CSS = [
   '.obw-nav-empty-title { font-size: 13px; font-weight: 600; color: var(--dsw-alias-label-secondary, #b8bbc2); }',
   '.obw-nav-empty-desc, .obw-nav-empty-mini { font-size: 12px; }',
   '.obw-nav-skeleton { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; }',
-  '.obw-skel { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.14)); border-radius: 6px; height: 12px; animation: obw-pulse 1.4s ease-in-out infinite; }',
+  '.obw-skel { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.14)); border-radius: 6px; height: 12px; }',
   '.obw-nav-error { padding: 10px 14px; color: var(--dsw-alias-state-error-primary, #ff8686); font-size: 12px; }',
   '.obw-nav-searchbar { display: flex; align-items: center; gap: 6px; padding: 8px 10px; }',
   '.obw-nav-search-ic { display: inline-flex; color: var(--dsw-alias-label-tertiary, #8b8f98); }',
@@ -149,7 +149,7 @@ export const WORKSPACE_CSS = [
   '.obw-backlink-snippet { font-size: 11.5px; color: var(--dsw-alias-label-tertiary, #8b8f98); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }',
 
   // ── 浮动 AI 选区工具栏（Gate 4）──
-  '.obw-ai-toolbar { position: fixed; z-index: var(--obw-z-selection, 40); display: flex; align-items: center; gap: 4px; max-width: calc(100vw - 16px); min-height: 34px; padding: 4px 5px; color: var(--dsw-alias-label-primary, #f4f4f5); background: var(--dsw-alias-bg-layer-1, #1c1e24); border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary, #79a9ff) 48%, var(--dsw-alias-border-l2, rgba(255,255,255,.16))); border-radius: 10px; box-shadow: 0 12px 34px rgba(0,0,0,.34), 0 2px 8px rgba(0,0,0,.18); font-size: 12px; }',
+  '.obw-ai-toolbar { position: fixed; z-index: var(--obw-z-selection, 40); display: flex; align-items: center; gap: 4px; max-width: calc(100vw - 16px); min-height: 34px; padding: 4px 5px; color: var(--dsw-alias-label-primary, #f4f4f5); background: var(--dsw-alias-bg-layer-1, #1c1e24); border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary, #79a9ff) 48%, var(--dsw-alias-border-l2, rgba(255,255,255,.16))); border-radius: 10px; box-shadow: 0 12px 34px rgba(0,0,0,.34), 0 2px 8px rgba(0,0,0,.18); font-size: 12px; animation: obw-selection-in var(--obw-motion-fast, 120ms) var(--obw-ease-standard, cubic-bezier(.2,.8,.2,1)) both; }',
   '.obw-ai-toolbar::before { content: ""; position: absolute; left: 18px; top: -5px; width: 8px; height: 8px; background: var(--dsw-alias-bg-layer-1, #1c1e24); border-left: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary, #79a9ff) 48%, var(--dsw-alias-border-l2, rgba(255,255,255,.16))); border-top: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary, #79a9ff) 48%, var(--dsw-alias-border-l2, rgba(255,255,255,.16))); transform: rotate(45deg); }',
   '.obw-ai-toolbar-handle { display: inline-flex; align-items: center; gap: 4px; padding: 0 5px; color: var(--dsw-alias-brand-primary, #79a9ff); white-space: nowrap; user-select: none; }',
   '.obw-ai-toolbar-label { font-size: 11px; font-weight: 600; }',
@@ -171,7 +171,7 @@ export const WORKSPACE_CSS = [
   // ── 紧凑 Proposal 审查（Gate 4）──
   '.obw-proposals { flex: none; max-height: min(280px, 35vh); overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 7px 10px 8px; border-bottom: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.1)); background: color-mix(in srgb, var(--dsw-alias-bg-layer-1, #1c1e24) 92%, var(--dsw-alias-brand-primary, #79a9ff)); }',
   '.obw-proposals-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 18px; color: var(--dsw-alias-label-primary, #f4f4f5); font-size: 11.5px; font-weight: 600; }',
-  '.obw-proposal-compact { padding: 7px 9px; border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.18)); border-radius: 9px; background: var(--dsw-alias-bg-layer-2, #20222a); }',
+  '.obw-proposal-compact { padding: 7px 9px; border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.18)); border-radius: 9px; background: var(--dsw-alias-bg-layer-2, #20222a); animation: obw-proposal-in var(--obw-motion-panel, 200ms) var(--obw-ease-standard, cubic-bezier(.2,.8,.2,1)) both; }',
   '.obw-proposal-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 20px; }',
   '.obw-proposal-title, .obw-proposal-meta { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }',
   '.obw-proposal-title { overflow: hidden; }',
@@ -198,7 +198,12 @@ export const WORKSPACE_CSS = [
   '.obw-proposal-action-reject { color: var(--dsw-alias-label-secondary, #b8bbc2); }',
   '.obw-proposal-action-regenerate { margin-left: auto; }',
   '.obw-proposal-truncated { padding: 2px 7px; color: var(--dsw-alias-label-tertiary, #8b8f98); font-size: 10px; }',
+  '.obw-banner-warn, .obw-conflict, .obw-dirty-tag { animation: obw-status-in var(--obw-motion-fast, 120ms) var(--obw-ease-standard, cubic-bezier(.2,.8,.2,1)) both; }',
+  '.obw-toast { position: absolute; right: 16px; bottom: 16px; z-index: var(--obw-z-toast, 70); max-width: min(360px, calc(100% - 32px)); padding: 7px 10px; border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.16)); border-radius: 8px; background: var(--dsw-alias-bg-layer-2, #20222a); color: var(--dsw-alias-label-primary, #f4f4f5); box-shadow: 0 8px 24px rgba(0,0,0,.24); font-size: 11px; animation: obw-status-in var(--obw-motion-fast, 120ms) var(--obw-ease-standard, cubic-bezier(.2,.8,.2,1)) both; }',
   '@media (max-width: 700px) { .obw-ai-toolbar { left: 8px !important; right: 8px; max-width: none; } .obw-ai-toolbar-actions { flex: 1; } .obw-proposal-columns { grid-template-columns: 1fr; } .obw-proposals { max-height: 36vh; } }',
+  '@media (prefers-reduced-motion: reduce) { .obw-ai-toolbar, .obw-proposal-compact, .obw-banner-warn, .obw-conflict, .obw-dirty-tag, .obw-toast { animation: none !important; transition: none !important; } }',
 
-  '@keyframes obw-pulse { 0%, 100% { opacity: .4; } 50% { opacity: .85; } }',
+  '@keyframes obw-selection-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }',
+  '@keyframes obw-proposal-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }',
+  '@keyframes obw-status-in { from { opacity: 0; transform: translateY(-2px); } to { opacity: 1; transform: translateY(0); } }',
 ].join('\n')

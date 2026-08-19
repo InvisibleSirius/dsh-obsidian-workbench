@@ -25,8 +25,18 @@
 - 层级 token 验收：dock=20、sticky=30、selection=40、popover=50、modal=60、toast=70；Composer 无插件高 z-index。
 - AI Selection Toolbar 受 `.obw-doc-body` 视口矩形约束；工具栏和 More 面板根据可用上下空间定位，More 使用 popover token。
 - Esc 与外部点击关闭选区工具栏；Proposal 保持在文档 dock，真实 1440×900 高度 194/900（约 21.6%），不超过 35%。
-- `node scripts/dev-gate3-layers.mjs`：9/9 PASS；仅使用隔离 3180 与 dev proposal 注入，不调用真实模型、不写 fixture、不触碰 3080。
+- `node scripts/dev-gate3-layers.mjs`：Gate 3 子集 9/9 PASS；后续 Gate 4 重跑扩展为 12/12。仅使用隔离 3180 与 dev proposal 注入，不调用真实模型、不写 fixture、不触碰 3080。
 - 证据：`recovery/interaction-v3/gate3-layers/gate3.json`、`01-selection-toolbar.png`、`02-selection-toolbar-more.png`、`03-proposal.png`。
+
+## Interaction Architecture V3 — Gate 4（2026-08-19）
+
+- Motion tokens：80ms instant、120ms fast、200ms panel、240ms focus；标准 easing 为 `cubic-bezier(.2,.8,.2,1)`。
+- 仅动画 dock/track、Focus、Selection Toolbar、Proposal 与保存/撤销/冲突状态；移除 skeleton pulse，未使用大 scale 或 glow。
+- `.obw-toast` 现在承载保存/撤销状态，使用 toast=70；Proposal/Toolbar/Focus 分别验收 200/120/240ms。
+- `prefers-reduced-motion: reduce` 下 grid、dock、toolbar、proposal、status 的 transition/animation 均为 0，平滑滚动关闭。
+- `node scripts/dev-gate3-layers.mjs`：12/12 PASS；其中 reduced-motion、Focus 240ms、Toolbar 120ms、Dock 200ms 均通过。
+- 回归：typecheck PASS；lint PASS；115 PASS、0 FAIL、1 SKIP。
+- 证据：`recovery/interaction-v3/gate4-motion/gate4.json`、`03-proposal.png`、`04-reduced-motion.png`、`05-focus-motion.png`。
 
 ## rc.1 迁移安全修复 + 生产发布演练（2026-08-18，不发布生产）
 
