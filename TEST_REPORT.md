@@ -20,6 +20,14 @@
 - 证据：`recovery/interaction-v3/gate2-ai-request/gate2.json`、`gate4-real-model.json`、6 张截图。
 - 备注：默认 npm cache 存在 root-owned 文件，单元测试使用隔离 cache 重跑；未修改生产 3080。
 
+## Interaction Architecture V3 — Gate 3（2026-08-19）
+
+- 层级 token 验收：dock=20、sticky=30、selection=40、popover=50、modal=60、toast=70；Composer 无插件高 z-index。
+- AI Selection Toolbar 受 `.obw-doc-body` 视口矩形约束；工具栏和 More 面板根据可用上下空间定位，More 使用 popover token。
+- Esc 与外部点击关闭选区工具栏；Proposal 保持在文档 dock，真实 1440×900 高度 194/900（约 21.6%），不超过 35%。
+- `node scripts/dev-gate3-layers.mjs`：9/9 PASS；仅使用隔离 3180 与 dev proposal 注入，不调用真实模型、不写 fixture、不触碰 3080。
+- 证据：`recovery/interaction-v3/gate3-layers/gate3.json`、`01-selection-toolbar.png`、`02-selection-toolbar-more.png`、`03-proposal.png`。
+
 ## rc.1 迁移安全修复 + 生产发布演练（2026-08-18，不发布生产）
 
 环境：同上。隔离 Canary：DSH_HOME=~/.dsh-obw-release-canary，profile=web-migration-canary，端口 3195，

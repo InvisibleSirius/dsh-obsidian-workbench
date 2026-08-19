@@ -16,7 +16,7 @@ import { PropertiesTab } from './PropertiesTab.js'
 import { MarkdownReadingView } from './MarkdownReadingView.js'
 import MarkdownEditor, { MarkdownEditorHandle } from './MarkdownEditor.js'
 import { AiSelectionToolbar } from './AiSelectionToolbar.js'
-import type { ToolbarRect } from './AiSelectionToolbar.js'
+import type { ToolbarBounds, ToolbarRect } from './AiSelectionToolbar.js'
 import type { ProposalView } from '../api.js'
 import type { NoteRawData } from '../api.js'
 
@@ -467,6 +467,13 @@ export function DocumentWorkspace(): React.ReactElement {
     : mode === 'split'
       ? React.createElement(SplitCanvas, { doc, editorHandle, selectionAnchor, onSelection: onSplitSelection })
       : React.createElement(ReadingCanvas, { doc, onSelection: onReadingSelection })
+  const bodyRect = containerRef.current?.querySelector('.obw-doc-body')?.getBoundingClientRect()
+  const toolbarBounds: ToolbarBounds | undefined = bodyRect ? {
+    top: bodyRect.top + 6,
+    left: bodyRect.left + 6,
+    right: bodyRect.right - 6,
+    bottom: bodyRect.bottom - 6,
+  } : undefined
 
   return React.createElement('div', {
     ref: containerRef,
@@ -478,6 +485,7 @@ export function DocumentWorkspace(): React.ReactElement {
     selectionAnchor && React.createElement(AiSelectionToolbar, {
       selection: selectionAnchor.text,
       rect: selectionAnchor.rect,
+       bounds: toolbarBounds,
       dirty: doc.dirty,
       source: selectionAnchor.source,
       onAction: (operation) => doc.runAiOnSelection(operation, selectionAnchor.text, selectionAnchor.line),

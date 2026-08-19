@@ -14,11 +14,21 @@ export interface ToolbarRect {
   height: number
 }
 
+/** 工具栏允许占用的文档正文矩形（视口坐标），避免穿过 header/composer。 */
+export interface ToolbarBounds {
+  top: number
+  left: number
+  right: number
+  bottom: number
+}
+
 export interface AiSelectionToolbarProps {
   /** 选区文本（非空才显示）。 */
   selection: string
   /** 选区坐标（视口坐标）。 */
   rect: ToolbarRect | null
+  /** 限制在当前文档正文轨道内；缺省退回视口边距。 */
+  bounds?: ToolbarBounds
   /** 是否有未保存修改（编辑模式 AI 操作将被拒）。 */
   dirty?: boolean
   /** 选区来源，供视觉/浏览器验收记录。 */
@@ -43,7 +53,7 @@ function ToolbarButton(props: { label: string; operation?: string; disabled?: bo
 }
 
 export function AiSelectionToolbar(props: AiSelectionToolbarProps): React.ReactElement | null {
-  const { selection, rect, dirty, source, onAction, onCustom, onClose } = props
+  const { selection, rect, bounds, dirty, source, onAction, onCustom, onClose } = props
   const [more, setMore] = useState(false)
   const [custom, setCustom] = useState('')
   const ref = useRef<HTMLDivElement | null>(null)
@@ -72,11 +82,27 @@ export function AiSelectionToolbar(props: AiSelectionToolbarProps): React.ReactE
 
   const toolbarWidth = more ? 360 : 320
   const estimatedHeight = more ? 340 : 42
+  const viewportBounds: ToolbarBounds = {
+    top: 8,
+    left: 8,
+    right: window.innerWidth - 8,
+    bottom: window.innerHeight - 8,
+  }
+  const frame = bounds ?? viewportBounds
+  const topBound = Math.max(8, frame.top)
+  const leftBound = Math.max(8, frame.left)
+  const rightBound = Math.min(window.innerWidth - 8, Math.max(leftBound + 180, frame.right))
+  const bottomBound = Math.min(window.innerHeight - 8, Math.max(topBound + 42, frame.bottom))
+  const availableWidth = Math.max(180, rightBound - leftBound)
+  const width = Math.min(toolbarWidth, availableWidth)
   const below = rect.top + rect.height + 8
-  const top = below + estimatedHeight <= window.innerHeight - 8
-    ? below
-    : Math.max(8, rect.top - estimatedHeight - 8)
-  const left = Math.min(Math.max(rect.left, 8), Math.max(8, window.innerWidth - toolbarWidth - 8))
+  const above = rect.top - estimatedHeight - 8
+  const canBelow = below + estimatedHeight <= bottomBound
+  const canAbove = above >= topBound
+  const preferredTop = canBelow ? below : canAbove ? above : rect.top
+  const maxTop = Math.max(topBound, bottomBound - estimatedHeight)
+  const top = Math.min(Math.max(preferredTop, topBound), maxTop)
+  const left = Math.min(Math.max(rect.left, leftBound), Math.max(leftBound, rightBound - width))
 
   const trigger = (op: string): void => {
     onClose()

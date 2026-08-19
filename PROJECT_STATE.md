@@ -5,18 +5,18 @@
 ```yaml
 baseline_commit: 12c31be  # fix(layout-v3): reflow conversation and composer around docked workspace
 current_branch: feature/workspace-interaction-v3
-current_phase: Interaction Architecture V3 — Gate 2 complete; Gate 3 is next
+current_phase: Interaction Architecture V3 — Gate 3 complete; Gate 4 is next
 phase_status:
   interaction_v3_gate1_layout: done  # 12c31be; geometry and real-size evidence preserved
   interaction_v3_gate2_ai_request: done  # visible intent + hidden Context Bus envelope
-  interaction_v3_gate3_layers: pending
+  interaction_v3_gate3_layers: done  # unified z tokens, bounded toolbar/popover, Esc/outside dismissal
   interaction_v3_gate4_motion: pending
   interaction_v3_gate5_visual: pending
-last_completed_gate: Interaction V3 Gate 2
-last_successful_command: typecheck/lint/build + 115/115 isolated-cache tests + real-model dev-gate4 31/31
+last_completed_gate: Interaction V3 Gate 3
+last_successful_command: typecheck + lint/build + real-browser dev-gate3-layers 9/9
 last_exit_code: 0
 current_blocker: 无
-next_action: commit Gate 2, then implement Gate 3 layer tokens and floating-surface dismissal/geometry
+next_action: commit Gate 3, then implement Gate 4 motion tokens, transitions, and reduced-motion behavior
 # historical release note: production 3080 was intentionally left untouched
 wip_patch: none
 recovery_audit:
@@ -31,6 +31,14 @@ production_profile_untouched: VERIFIED
   # ~/.dsh/profiles/web 三件套 SHA-256 逐一比对不变，3080 始终 200。
   # recovery/ 已打包归档至 ~/dsh-release-evidence/（sha256 存档），不入 Git。
 ```
+
+## Interaction Architecture V3 — Gate 3（2026-08-19）
+
+- 统一层级 token：dock 20、sticky 30、selection 40、popover 50、modal 60、toast 70；移除 AI/More 的 1700/1900 高 z-index 补丁，Composer 未参与竞争。
+- Selection Toolbar 以文档正文矩形为边界，按上下空间自动翻转；More 面板在正文边界内，Esc 与外部点击均关闭。
+- Proposal 保持在文档 dock，真实 1440×900 验收高度 194/900，约 21.6%，未超过 35%。笔记切换继续由现有 Workspace 卸载清理旧浮层。
+- 真实浏览器验收：`scripts/dev-gate3-layers.mjs` 9/9 PASS；证据 `recovery/interaction-v3/gate3-layers/gate3.json` 与 3 张截图。
+- 下一步：Gate 4 动画与 reduced-motion。
 
 ## Interaction Architecture V3 — Gate 2（2026-08-19）
 
