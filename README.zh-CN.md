@@ -1,5 +1,7 @@
-# dsh-obsidian-workbench v1.0.0-rc.1
+# dsh-obsidian-workbench v1.1.0-alpha.2
 
+> Alpha 2 验收（2026-08-19）：响应式文档头部覆盖 560/620/680/760/840px；原生阅读选区覆盖单行/反向/多行/跨段/底部/自动滚动，以及询问/改写/Esc/外部关闭；仅使用隔离 `obsidian-dev`（3180）与 `fixtures/vault-editor`，生产 3080 未触碰。
+>
 > 发布门禁（2026-08-18 rc.1 复核）：typecheck 0 errors；lint 0 failed（27 文件）；测试 84/84；
 > 真实模型验收 Gate 3A/B（模型链对照）、Gate 4（AI 编辑端到端 27/27）、Gate 5（Sentinel 三问答 22/22）；
 > 打包产物安装/卸载/冷启动×3 全通过；Health 版本与 package.json 一致；
@@ -9,7 +11,8 @@
 DeepSeek Harness 的 **Obsidian 研究工作台**：以对话为中心，同时阅读本机 Obsidian 笔记、检索知识库、引用原文并安全回写内容。
 
 - 左侧抽屉：Vault 导航（文件树 / 全文搜索 / 标签 / 最近打开）
-- 右侧抽屉：Markdown 阅读器（标题目录 / wikilink / 附件 / 选中提问 / 前进后退 / 在 Obsidian 打开）
+- 右侧抽屉：Markdown 阅读器（标题目录 / wikilink / 附件 / 原生选区工具栏 / 选中提问 / 前进后退 / 在 Obsidian 打开）
+- 文档头部按容器宽度自适应：标题优先、低频操作收纳到“更多”，窄屏自动双行；阅读选区工具栏在多行、跨段、反向与滚动后保持原生选区和稳定锚点
 - 对话区完全保持原样：通过「加入上下文」chips 把笔记注入下一条消息；回答用 vault: 引用格式，消息下方自动出现可点击的来源卡片
 - 模型工具：obsidian_list_vaults / list_files / read_note / search / get_outline / get_backlinks / get_tags / get_note_metadata / get_context / open_note / index_status，以及受控写入 obsidian_create_note / append_note / update_note（默认关闭）
 
@@ -56,7 +59,7 @@ dsh web 启动后访问 http://127.0.0.1:3080
 ## 测试
 
 - typecheck：tsc --noEmit
-- 单元测试：node --test test 目录（34 项：路径安全/markdown/引用/渲染/索引/受控写入）
+- 单元测试：`node --test --test-timeout=30000 test/*.test.mjs`（120 项；默认 118 pass、2 个浏览器 E2E skip，浏览器门禁按环境变量单独运行）
 - 构建：bash scripts/build.sh（host tsc + client tsdown）
 
 ## 卸载与回滚

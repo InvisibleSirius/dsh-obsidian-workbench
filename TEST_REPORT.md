@@ -1,4 +1,35 @@
-# TEST_REPORT — dsh-obsidian-workbench v1.0.0-rc.1
+# TEST_REPORT — dsh-obsidian-workbench v1.1.0-alpha.2
+
+## Alpha 2 — 响应式头部与原生阅读选区（2026-08-19）
+
+### 范围与隔离
+
+- 分支：`feature/header-selection-stability-alpha2`，基线 `4b3ad71`。
+- 仅使用 `obsidian-dev` / `3180` / `fixtures/vault-editor`；未连接真实 Vault。
+- 生产 `3080` 全程未修改、未停止、未重启。
+
+### Gate 1：响应式文档头部
+
+- `OBW_HEADER_E2E=1 node --test --test-timeout=30000 test/header-responsive.test.mjs`：560/620/680/760/840px、短/英文/中文标题、dirty marker、tooltip、overflow/intersection 全部通过。
+- 证据：`recovery/alpha2/gate1-header/geometry.json` 与对应截图；实际 680px 文档请求测得 668px，标题可用宽度 483px。
+
+### Gate 2：原生阅读选区
+
+- `node scripts/dev-alpha2-selection.mjs`：single-forward、single-reverse、three-lines、ten-lines、cross-paragraph、bottom-near、auto-scroll 全部通过；工具栏在 pointerup 前不出现，native selection 保持非 collapsed，`bodyMutations=0`，body node/children identity 稳定，最大 toolbar jitter 为 0px。
+- 真实 CDP `Input.dispatchMouseEvent` + `Input.dispatchKeyEvent` 覆盖询问、改写、Esc 与文档头部外部点击关闭；结果 `escClosed=true`、`externalClosed=true`。
+- `node --test --test-timeout=30000 test/selection-geometry.test.mjs`：3/3 通过。
+- 完整 `node --test --test-timeout=30000 test/*.test.mjs`：118 PASS、0 FAIL、2 SKIP（两个浏览器门禁随后分别运行）。
+- 证据：`recovery/alpha2/final-selection/selection.json` 与选择截图。
+
+### 产物
+
+- npm 包：`dsh-external-dsh-obsidian-workbench-1.1.0-alpha.2.tgz`，SHA-256 `f38d08381457b8e1f1b749973e9756780046c7ebd6408465a02a0c3ba4bc2e1f`。
+- 隐私清理源码包：`dsh-external-dsh-obsidian-workbench-1.1.0-alpha.2-source.tar.gz`；已排除 `.git`、`node_modules`、`.chrome-v2-profile`、`.playwright-cli`、`recovery`、`backups`、`lib`、`*.tgz`、`.DS_Store` 与 `__MACOSX`（独立校验通过）。
+
+### 变更约束
+
+- 阅读模式仍由浏览器拥有原生 `Selection/Range`；控制器只读取快照，不调用 `Range.addRange()` 或合成 mouseup。
+- 选区关闭使用稳定的 dismissal 标记，避免原生选区的 transient `selectionchange` 重新挂载旧工具栏。
 
 ## Interaction Architecture V3 — Gate 2（2026-08-19）
 

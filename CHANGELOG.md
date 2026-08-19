@@ -1,5 +1,18 @@
 # CHANGELOG — dsh-obsidian-workbench
 
+## 1.1.0-alpha.2（2026-08-19）响应式文档头部 + 原生阅读选区稳定性
+
+### 修复
+
+- 文档标题栏改为 container-query 响应式布局：标题获得稳定最小宽度，低频操作进入“更多”，窄屏自动切换紧凑/双行优先级；验证 560/620/680/760/840px 文档宽度无溢出或交叉。
+- 阅读模式选区改为原生 Selection 控制器：pointerup 后一帧提交，保留原生 Range，不调用 `Range.addRange()` 或合成 mouseup；多行/跨段/反向/底部/自动滚动选区均保持文本与工具栏锚点稳定。
+- 工具栏锚点改用非零 Range fragment、指针邻近度与 focus endpoint；低于 1.5px 的坐标变化去重；阅读 DOM identity 通过 memoization 稳定。
+- Esc 与外部点击关闭工具栏时只清除工具栏快照，不让仍由浏览器拥有的原生选区重新挂载旧工具栏。
+
+### 验收边界
+
+- 仅使用 `obsidian-dev` / `3180` / `fixtures/vault-editor` 隔离环境；未连接真实 Vault，生产 `3080` 未修改、未停止、未重启。
+
 ## 1.0.0-rc.1（2026-08-18）迁移安全修复 + 生产发布演练（不发布生产）
 
 ### 修复

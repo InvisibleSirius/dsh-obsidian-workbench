@@ -21,6 +21,7 @@ export interface ReadingSelectionSnapshot {
 
 export interface ReadingSelectionController {
   clear(): void
+  dismiss(): void
 }
 
 export interface ReadingSelectionOptions {
@@ -198,22 +199,25 @@ export function useReadingSelection(options: ReadingSelectionOptions): ReadingSe
     }
   }, [onChange, setCurrentPhase])
 
+  // Toolbar dismissal must not synchronously feed the still-native selection
+  // back through the parent. The next pointer gesture explicitly re-arms it.
+  const dismiss = useCallback((): void => {
+    if (frameRef.current !== null) cancelAnimationFrame(frameRef.current)
+    frameRef.current = null
+    pointerRef.current = undefined
+    if (snapshotRef.current) dismissedSelectionRef.current = snapshotRef.current
+    suppressRecaptureUntilRef.current = performance.now() + DISMISS_SELECTION_SUPPRESS_MS
+    snapshotRef.current = null
+    phaseRef.current = 'idle'
+  }, [])
+
   const commit = useCallback((next: ReadingSelectionSnapshot | null): void => {
     if (!next) {
       clear()
       return
     }
     if (performance.now() < suppressRecaptureUntilRef.current) return
-    if (dismissedSelectionRef.current && sameNativeRange(dismissedSelectionRef.current, next)) {
-      if (performance.now() < suppressRecaptureUntilRef.current) {
-        setCurrentPhase('idle')
-        return
-      }
-      // A later deliberate selection of the same text is a new request; do not
-      // let the toolbar dismissal marker suppress it forever.
-      dismissedSelectionRef.current = null
-    }
-    dismissedSelectionRef.current = null
+    if (dismissedSelectionRef.current) return
     const current = snapshotRef.current
     if (current && sameNativeRange(current, next)) {
       const stable = current.source === next.source ? next : { ...next, source: current.source }
@@ -331,9 +335,9 @@ export function useReadingSelection(options: ReadingSelectionOptions): ReadingSe
   }, [clear, raw?.contentHash, raw?.vaultId, raw?.relPath])
 
   useEffect(() => {
-    onController?.({ clear })
+    onController?.({ clear, dismiss })
     return () => onController?.(null)
-  }, [clear, onController])
+  }, [clear, dismiss, onController])
 
   return { phase, snapshot, onPointerDown, onPointerUp, onScroll, clear }
 }

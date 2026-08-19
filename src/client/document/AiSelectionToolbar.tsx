@@ -64,7 +64,12 @@ export function AiSelectionToolbar(props: AiSelectionToolbarProps): React.ReactE
     const onMouseDown = (e: MouseEvent): void => {
       if (ref.current && !ref.current.contains(e.target as Node)) onClose()
     }
-    const onKey = (e: KeyboardEvent): void => { if (e.key === 'Escape') onClose() }
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape' && e.code !== 'Escape') return
+      e.preventDefault()
+      e.stopPropagation()
+      onClose()
+    }
     window.addEventListener('mousedown', onMouseDown)
     window.addEventListener('keydown', onKey)
     return () => {

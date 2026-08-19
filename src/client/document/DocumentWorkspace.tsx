@@ -509,7 +509,7 @@ export function DocumentWorkspace(): React.ReactElement {
       source: selectionAnchor.source,
       onAction: (operation) => doc.runAiOnSelection(operation, selectionAnchor.text, selectionAnchor.line),
       onCustom: (instruction) => doc.runAiOnSelection('自定义', selectionAnchor.text, selectionAnchor.line, instruction),
-      onClose: () => { readingSelectionControllerRef.current?.clear(); setSelectionAnchor(null) },
+      onClose: () => { readingSelectionControllerRef.current?.dismiss(); setSelectionAnchor(null) },
     }),
     doc.toast && React.createElement('div', { className: 'obw-toast', role: 'status', 'aria-live': 'polite' }, doc.toast),
      React.createElement('div', { className: 'obw-doc-body' },
