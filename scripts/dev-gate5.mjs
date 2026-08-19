@@ -85,7 +85,11 @@ async function checkPortOwner(port) {
 async function startServers() {
   const owner = await checkPortOwner(PORT)
   if (owner.running === true) {
-    if (!owner.cmdline.includes(ISOLATED_HOME) && !owner.cmdline.includes('.dsh-obsidian-dev')) {
+    const state = await httpGet(DEV_URL + 'obsidian-workbench/state')
+    const fixturePath = join(ROOT, 'fixtures', 'vault-editor')
+    const isolatedState = state.status === 200 && state.body.includes(fixturePath) && state.body.includes('"active":true') && state.body.includes('"allowWrite":true')
+    const knownDevProcess = owner.cmdline.includes('--profile obsidian-dev') && owner.cmdline.includes('--port ' + PORT)
+    if (!owner.cmdline.includes(ISOLATED_HOME) && !owner.cmdline.includes('.dsh-obsidian-dev') && !(isolatedState && knownDevProcess)) {
       throw new Error('端口 3180 被身份不明进程占用：' + owner.cmdline.slice(0, 200))
     }
     console.log('[gate5] 复用隔离测试进程 3180 (pid ' + owner.pid + ')')
@@ -211,6 +215,58 @@ async function clickByText(selector, text) {
   })()`)
 }
 
+/** CodeMirror contenteditable 选区：按文本节点建立 Range，并触发浮动工具栏接线。 */
+async function selectInCodeMirror(text) {
+  const geometry = await evalJs(`(() => {
+    const root = document.querySelector('.obw-drawer-right .obw-cm-host .cm-content')
+    if (!root || root.getAttribute('contenteditable') !== 'true') return false
+    const lines = [...root.querySelectorAll('.cm-line')]
+    const entries = []
+    let full = ''
+    for (let li = 0; li < lines.length; li += 1) {
+      const line = lines[li]
+      const nodes = []
+      const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT)
+      let node
+      while ((node = walker.nextNode())) nodes.push(node)
+      const lineText = nodes.map((n) => n.nodeValue || '').join('')
+      entries.push({ start: full.length, lineText, nodes })
+      full += lineText + (li < lines.length - 1 ? '\\n' : '')
+    }
+    const idx = full.indexOf(${JSON.stringify(text)})
+    if (idx < 0) return false
+    const point = (offset) => {
+      for (const entry of entries) {
+        const lineEnd = entry.start + entry.lineText.length
+        if (offset <= lineEnd) {
+          let cursor = entry.start
+          for (const n of entry.nodes) {
+            const end = cursor + (n.nodeValue || '').length
+            if (offset <= end) return { node: n, offset: Math.max(0, offset - cursor) }
+            cursor = end
+          }
+        }
+      }
+      const last = entries[entries.length - 1]?.nodes.at(-1)
+      return last ? { node: last, offset: (last.nodeValue || '').length } : null
+    }
+    const start = point(idx); const end = point(idx + ${text.length})
+    if (!start || !end) return false
+    root.focus()
+    const a = document.createRange(); a.setStart(start.node, start.offset); a.collapse(true)
+    const b = document.createRange(); b.setStart(end.node, end.offset); b.collapse(true)
+    return { start: a.getBoundingClientRect().toJSON(), end: b.getBoundingClientRect().toJSON() }
+  })()`)
+  if (!geometry) return false
+  const yStart = geometry.start.top + geometry.start.height / 2
+  const yEnd = geometry.end.top + geometry.end.height / 2
+  const xEnd = Math.max(geometry.end.left - 1, geometry.end.left)
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: geometry.start.left + 1, y: yStart, button: 'left', buttons: 1, clickCount: 1 })
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: xEnd, y: yEnd, button: 'none', buttons: 1 })
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: xEnd, y: yEnd, button: 'left', buttons: 0, clickCount: 1 })
+  return evalJs(`(() => { const sel = window.getSelection(); const range = sel && sel.rangeCount ? sel.getRangeAt(0) : null; return { selected: sel ? sel.toString() : '', rect: range ? range.getBoundingClientRect().toJSON() : null } })()`)
+}
+
 function historyExpr(sid) {
   return `(async () => {
     const res = await fetch('/api/session.history', {
@@ -253,14 +309,14 @@ async function runQuestion(label, prepFn) {
   if (!out.prepared) return out
   // 2) 等 composer 填入提问草稿
   const qDraft = await waitFor(`(() => {
-    const ta = document.querySelector('textarea.uV2eYG_input')
+    const ta = [...document.querySelectorAll('textarea')].find((e) => !e.closest('.obw-drawer'))
     return ta && ta.value && ta.value.length > 5 ? ta.value : null
   })()`, 8000)
   if (!qDraft) return out
   out.questionDraft = qDraft.slice(0, 200)
   // 3) 在草稿末尾追加具体问题（提问已由按钮生成，用户只补具体问题）
   await evalJs(`(() => {
-    const ta = document.querySelector('textarea.uV2eYG_input')
+    const ta = [...document.querySelectorAll('textarea')].find((e) => !e.closest('.obw-drawer'))
     if (!ta) return false
     const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set
     setter.call(ta, ta.value + '请回答：文件中的唯一标记字符串是什么？请在回答中给出该字符串并附 [vault:...] 引用。')
@@ -270,7 +326,7 @@ async function runQuestion(label, prepFn) {
   await sleep(500)
   // 4) 发送
   const sendOk = await evalJs(`(() => {
-    const b = document.querySelector('button.uV2eYG_primary')
+    const b = [...document.querySelectorAll('button')].find((e) => /^(发送|Send|提交)/i.test((e.getAttribute('aria-label') || e.title || e.textContent || '').trim()))
     if (!b || b.disabled) return false
     const r = b.getBoundingClientRect()
     for (const t of ['mousedown', 'mouseup', 'click']) b.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, clientX: r.left + 10, clientY: r.top + 10, button: 0 }))
@@ -306,7 +362,7 @@ async function run() {
     results.push({ name, ok, detail })
     console.log((ok ? 'PASS' : 'FAIL') + ' ' + name + (detail ? ' — ' + detail : ''))
   }
-  const evidence = {}
+  const evidence = { runtime: { url: DEV_URL, port: PORT, isolatedHome: ISOLATED_HOME, fixtureRoot: join(ROOT, 'fixtures', 'vault-editor'), notePath: NOTE_PATH } }
   mkdirSync(EVIDENCE_DIR, { recursive: true })
 
   await startServers()
@@ -331,7 +387,7 @@ async function run() {
   await evalJs("(document.querySelector('.obw-toggle-left')||{}).click?.(); true")
   await sleep(600)
   const opened = await evalJs(`(() => {
-    const el = [...document.querySelectorAll('.obw-drawer-left .obw-row.obw-file')].find((e) => (e.getAttribute('title') || '') === ${JSON.stringify(NOTE_PATH)})
+    const el = [...document.querySelectorAll('.obw-drawer-left .obw-nav-file')].find((e) => (e.getAttribute('title') || '').split(' · ')[0] === ${JSON.stringify(NOTE_PATH)})
     if (el) { el.click(); return true } return false
   })()`)
   check('打开笔记 ' + NOTE_PATH, !!opened)
@@ -339,7 +395,7 @@ async function run() {
   await sleep(1000)
 
   // ── Q1：询问当前笔记 ──
-  const q1 = await runQuestion('Q1-askNote', () => clickByText('.obw-drawer-right .obw-actions .obw-btn', '询问当前笔记'))
+  const q1 = await runQuestion('Q1-askNote', () => realClick('document.querySelector("button[aria-label=\\"询问当前笔记\\"]")'))
   check('Q1 询问当前笔记：按钮触发提问（无需手动加入上下文）', !!q1.prepared, (q1.questionDraft || '').slice(0, 80))
   check('Q1 发送成功', !!q1.sent)
   const q1Ctx = (q1.history?.requestHeaders || []).some((h) => h.includes('obsidian_context') || h.includes(SENTINEL) || h.includes('obsidian-context'))
@@ -352,7 +408,10 @@ async function run() {
 
   // ── Q2：询问当前标题 ──
   await waitTurnIdle(sessionId, 1)
-  const q2 = await runQuestion('Q2-askHeading', () => clickByText('.obw-drawer-right .obw-actions .obw-btn', '询问当前标题'))
+  const q2 = await runQuestion('Q2-askHeading', async () => {
+    const openedMenu = await realClick('document.querySelector("button[aria-label=\\"更多操作\\"]")')
+    return openedMenu && await clickByText('.obw-more-menu [role="menuitem"]', '询问当前标题')
+  })
   check('Q2 询问当前标题：按钮触发提问（无需手动加入上下文）', !!q2.prepared, (q2.questionDraft || '').slice(0, 80))
   check('Q2 发送成功', !!q2.sent)
   const q2Ctx = (q2.history?.requestHeaders || []).some((h) => h.includes('obsidian_context') || h.includes(SENTINEL) || h.includes('Sentinel测试笔记'))
@@ -363,27 +422,23 @@ async function run() {
   evidence.q2 = q2
   evidence['02-q2-heading'] = await screenshot('02-q2-heading.png')
 
-  // ── Q3：询问选中文本（编辑模式） ──
+  // ── Q3：询问选中文本（编辑模式 + 浮动工具栏） ──
   await waitTurnIdle(sessionId, 2)
-  await clickByText('.obw-drawer-right .obw-tab', '编辑')
-  await waitFor("!!document.querySelector('.obw-drawer-right textarea.obw-editor')", 5000)
-  const selOk = await evalJs(`(() => {
-    const ta = document.querySelector('.obw-drawer-right textarea.obw-editor')
-    if (!ta) return false
-    const idx = ta.value.indexOf('${SENTINEL}')
-    if (idx < 0) return false
-    ta.focus()
-    ta.setSelectionRange(idx, idx + ${SENTINEL.length})
-    const r = ta.getBoundingClientRect()
-    ta.dispatchEvent(new Event('select', { bubbles: true }))
-    ta.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, clientX: r.left + 5, clientY: r.top + 5, button: 0 }))
-    ta.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, cancelable: true, key: 'Shift' }))
-    return true
-  })()`)
-  check('Q3 编辑模式选中 Sentinel 行文本', !!selOk)
+  await clickByText('.obw-drawer-right .obw-mode-item', '编辑')
+  await waitFor("!!document.querySelector('.obw-drawer-right .obw-cm-host .cm-editor')", 5000)
+  const selResult = await selectInCodeMirror(SENTINEL)
+  const selOk = !!selResult && selResult.selected === SENTINEL
+  check('Q3 编辑模式 CodeMirror 选中 Sentinel 文本', !!selOk)
   await sleep(400)
-  const q3 = await runQuestion('Q3-askSelection', () => clickByText('.obw-drawer-right .obw-ai-btn', '询问'))
-  check('Q3 询问选中文本：AI 菜单“询问”触发提问', !!q3.prepared, (q3.questionDraft || '').slice(0, 80))
+  const q3Toolbar = await evalJs(`(() => {
+    const el = document.querySelector('.obw-ai-toolbar[role="toolbar"]')
+    if (!el) return null
+    const r = el.getBoundingClientRect()
+    return { source: el.dataset.selectionSource, visible: r.width > 0 && r.height > 0, ask: !!el.querySelector('[data-ai-operation="询问"]') }
+  })()`)
+  check('Q3 浮动工具栏提供“询问”入口', !!q3Toolbar?.visible && q3Toolbar.source === 'editing' && q3Toolbar.ask, JSON.stringify(q3Toolbar))
+  const q3 = await runQuestion('Q3-askSelection', () => clickByText('.obw-ai-toolbar [data-ai-operation="询问"]', '询问'))
+  check('Q3 询问选中文本：浮动工具栏触发提问', !!q3.prepared, (q3.questionDraft || '').slice(0, 80))
   check('Q3 发送成功', !!q3.sent)
   const q3Ctx = (q3.history?.requestHeaders || []).some((h) => h.includes('obsidian_context') || h.includes(SENTINEL))
   check('Q3 session.history 证明选中文本进入请求（request/header.system 含 Sentinel）', q3Ctx,
@@ -391,6 +446,7 @@ async function run() {
   check('Q3 模型准确返回 Sentinel', !!q3.hasSentinel)
   check('Q3 回答含 [vault:...] 引用', !!q3.hasCitation, q3.citationSample)
   evidence.q3 = q3
+  evidence.q3Toolbar = q3Toolbar
   evidence['03-q3-selection'] = await screenshot('03-q3-selection.png')
 
   // ── 点击来源卡片可打开定位 ──
@@ -410,12 +466,13 @@ async function run() {
       return null
     })()`)
     check('Q3 点击来源卡片（.obw-cite 打开按钮）', !!cardText, cardText || '')
+    check('引用卡片包含 Sentinel 笔记路径', !!cardText && cardText.includes(NOTE_PATH), cardText || '')
     await sleep(1200)
   } else {
     check('Q3 点击来源卡片（.obw-cite 打开按钮）', false, '.obw-cite 未出现')
   }
   const readerNote = await evalJs(`(() => {
-    const title = document.querySelector('.obw-drawer-right .obw-title')
+    const title = document.querySelector('.obw-drawer-right .obw-docbar-title')
     return title ? title.textContent : ''
   })()`)
   check('点击后 Reader 打开对应笔记（标题含 Sentinel）', readerNote.includes('Sentinel') || readerNote.includes(NOTE_PATH), readerNote)
@@ -439,10 +496,11 @@ async function waitTurnIdle(sid, minTurnEnds, timeoutMs = 120000) {
     const h = await evalJs(historyExpr(sid))
     const turnEnds = (h.types || []).filter((t) => t === 'turn/end').length
     const c = await evalJs(`(() => {
-      const b = document.querySelector('button.uV2eYG_primary')
-      return { sendOk: !!b && !b.disabled }
+      const b = [...document.querySelectorAll('button')].find((e) => /^(发送|Send|提交)/i.test((e.getAttribute('aria-label') || e.title || e.textContent || '').trim()))
+      const ta = [...document.querySelectorAll('textarea')].find((e) => !e.closest('.obw-drawer'))
+      return { sendPresent: !!b, draft: ta ? ta.value : '' }
     })()`)
-    if (turnEnds >= minTurnEnds && c.sendOk) return true
+    if (turnEnds >= minTurnEnds && c.sendPresent && !c.draft) return true
     await sleep(1500)
   }
   return false
