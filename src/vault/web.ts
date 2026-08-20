@@ -109,6 +109,7 @@ export function registerWebRoutes(scope: WebScope, service: VaultService, bus: C
         confirmed: v.confirmed,
         allowWrite: v.allowWrite,
         active: active?.id === v.id,
+        indexing: service.isIndexing(v.id),
         stats: service.indexStatus(v.id),
       })),
     })

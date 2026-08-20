@@ -56,18 +56,7 @@ export const MARKDOWN_CSS = [
   // ── 图片 ──
   '.obw-img { max-width: 100%; border-radius: 10px; margin: 10px 0; display: block; }',
   '.obw-img-fallback, .obw-img-loading { display: inline-block; color: var(--dsw-alias-label-tertiary, #8b8f98); font-size: 12px; padding: 4px 8px; border: 1px dashed var(--dsw-alias-border-l2, rgba(255,255,255,.2)); border-radius: 8px; margin: 6px 0; }',
-  // ── Callout ──
-  '.obw-callout { margin: 14px 0; border-radius: 10px; border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.14)); overflow: hidden; }',
-  '.obw-callout-head { display: flex; align-items: center; gap: 8px; padding: 7px 14px; font-weight: 600; font-size: 13px; }',
-  '.obw-callout-icon { font-size: 14px; width: 16px; text-align: center; }',
-  '.obw-callout-body { padding: 4px 14px 10px; font-size: 14px; line-height: 1.7; }',
-  '.obw-callout-note { --co: var(--dsw-alias-brand-primary, #79a9ff); }',
-  '.obw-callout-warning { --co: var(--dsw-alias-state-warn-primary, #d29922); }',
-  '.obw-callout-tip, .obw-callout-success, .obw-callout-check { --co: #58c08a; }',
-  '.obw-callout-info, .obw-callout-quote, .obw-callout-example { --co: var(--dsw-alias-brand-primary, #79a9ff); }',
-  '.obw-callout-danger, .obw-callout-fail, .obw-callout-error, .obw-callout-caution, .obw-callout-bug { --co: var(--dsw-alias-state-error-primary, #ff8686); }',
-  '.obw-callout-head { background: color-mix(in srgb, var(--co), 14% transparent); color: var(--dsw-alias-label-primary, #f4f4f5); border-bottom: 1px solid color-mix(in srgb, var(--co), 45% transparent); }',
-  '.obw-callout-body { background: color-mix(in srgb, var(--co), 4% transparent); color: var(--dsw-alias-label-primary, #f4f4f5); }',
+  // ── Callout（Gate 2：样式移至 styles/callout.ts，按类型 token 明暗两套）──
   // ── Note embed ──
   '.obw-embed { margin: 12px 0; border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.15)); border-radius: 10px; background: color-mix(in srgb, var(--dsw-alias-brand-primary, #79a9ff) 4%, transparent); }',
   '.obw-embed-tag { font-size: 11px; color: var(--dsw-alias-label-tertiary, #8b8f98); padding: 5px 12px; border-bottom: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.1)); }',

@@ -37,6 +37,35 @@ export function vaultIdFor(root: string): string {
   return createHash('sha256').update(root).digest('hex').slice(0, 16)
 }
 
+/**
+ * 剥离 Obsidian 阅读/实时预览视图中混入选区的界面元素文字。
+ * 已知噪音：代码块右上角"复制"按钮（选区捕获时按钮文字会随代码块一起被选中）。
+ * 仅在代码块 fence 后紧跟独立一行"复制/Copy"时剥离，避免误伤正文。
+ */
+export function stripUiNoise(text: string): string {
+  return text.replace(/(```[^\n]*\n)(复制|Copy)\n/g, '$1')
+}
+
+/**
+ * 诊断辅助：定位选区文本与文件内容的首处差异并给出两侧上下文。
+ * 先取选区前缀作锚点定位候选起点，再向后比较出首个差异字符。
+ */
+export function firstDiffHint(content: string, text: string): string {
+  let anchorLen = 40
+  let anchor = text.slice(0, anchorLen)
+  let idx = content.indexOf(anchor)
+  while (idx < 0 && anchorLen > 8) {
+    anchorLen -= 4
+    anchor = text.slice(0, anchorLen)
+    idx = content.indexOf(anchor)
+  }
+  if (idx < 0) return '无法在文件中定位选区起点（差异过大，建议重新选择后重试）。'
+  let i = 0
+  while (idx + i < content.length && i < text.length && content[idx + i] === text[i]) i++
+  const ctx = (s: string, p: number, end: number) => JSON.stringify(s.slice(Math.max(0, p - 14), end))
+  return `首处差异在字符 ${i} 附近：文件侧 …${ctx(content, idx + i, idx + i + 28)}…，选区侧 …${ctx(text, i, i + 28)}…`
+}
+
 function dshHome(): string {
   return process.env.DSH_HOME || join(homedir(), '.dsh')
 }
@@ -322,6 +351,12 @@ export class VaultService {
     const active = this.vaults.get(vaultId)
     if (!active?.index) return null
     return active.index.stats()
+  }
+
+  /** Gate 1：该 Vault 当前是否正在建立/重建索引（供客户端展示"正在建立索引"状态）。 */
+  isIndexing(vaultId: string): boolean {
+    const active = this.vaults.get(vaultId)
+    return !!active && (active.syncing || (!active.index && !!active.pendingIndex))
   }
 
   private async activeIndex(vault: VaultEntry): Promise<IIndex> {
@@ -935,6 +970,23 @@ export class VaultService {
     if (typeof input.newText !== 'string') return { ok: false, code: 'invalid_path', message: 'new_text 必须是字符串。' }
     try {
       const { rel } = resolveReadPath(vault.root, input.path)
+      // 预检：建议创建阶段即核对 oldText 是否能在当前文件中匹配（含 UI 噪音容错），
+      // 提前暴露选区与磁盘不一致的问题，避免用户点"接受"时才失败。
+      try {
+        const { abs } = resolveReadPath(vault.root, input.path)
+        const current = readFileSync(abs, 'utf8')
+        const candidates = [input.oldText, stripUiNoise(input.oldText)].filter((t, i, a) => a.indexOf(t) === i)
+        if (!candidates.some((t) => current.includes(t))) {
+          return {
+            ok: false,
+            code: 'no_match',
+            message: '选区文字与当前文件不一致：' + firstDiffHint(current, input.oldText) + '（常见原因：选区混入 Obsidian 界面元素文字，如代码块右上角"复制"按钮；或存在行尾空格、全角/半角、换行差异。可重新选择或改用源码模式选择。）',
+            relPath: rel,
+          } as never
+        }
+      } catch {
+        // 文件暂不可读等场景跳过预检，由 accept 阶段兜底校验
+      }
       const proposalId = 'prop-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8)
       const proposal = {
         proposalId,
@@ -990,13 +1042,37 @@ export class VaultService {
           currentContent: current.slice(0, 200000),
         } as never
       }
-      const first = current.indexOf(proposal.oldText)
-      if (first < 0) return { ok: false, code: 'no_match', message: '原文片段在当前文件中不存在（可能已被修改）。' }
-      const second = current.indexOf(proposal.oldText, first + 1)
+      // 匹配：先精确匹配；失败时剥离 Obsidian 界面元素噪音（如代码块"复制"按钮）后容错匹配，
+      // 避免"选区比磁盘文件多出界面文字"这类非内容差异导致的应用失败。
+      let matchText = proposal.oldText
+      let usedNoiseFallback = false
+      let first = current.indexOf(matchText)
+      if (first < 0) {
+        const stripped = stripUiNoise(matchText)
+        if (stripped !== matchText) {
+          const strippedFirst = current.indexOf(stripped)
+          if (strippedFirst >= 0) {
+            matchText = stripped
+            first = strippedFirst
+            usedNoiseFallback = true
+          }
+        }
+      }
+      if (first < 0) {
+        return {
+          ok: false,
+          code: 'no_match',
+          message: '原文片段在当前文件中不存在：' + firstDiffHint(current, proposal.oldText) + '（常见原因：选区混入 Obsidian 界面元素文字，如代码块右上角"复制"按钮；或存在行尾空格、全角/半角、换行差异。可重新选择或改用源码模式选择。）',
+          relPath: rel,
+          currentHash,
+        } as never
+      }
+      const second = current.indexOf(matchText, first + 1)
       if (second >= 0) return { ok: false, code: 'ambiguous_match', message: '原文片段出现多次，无法唯一定位。' }
-      const next = current.slice(0, first) + proposal.newText + current.slice(first + proposal.oldText.length)
+      const next = current.slice(0, first) + proposal.newText + current.slice(first + matchText.length)
       const saved = await this.saveNote({ vaultId: vault.id, path: proposal.path, content: next, expectedHash: currentHash })
       if (!saved.ok) return saved
+      if (usedNoiseFallback) this.log('proposal accepted with UI-noise fallback: ' + rel + ' (' + proposalId + ')')
       proposal.status = 'accepted'
       this.undoBySession.set(proposal.sessionId, {
         vaultId: vault.id,

@@ -7,6 +7,7 @@ import React, { useEffect, useState } from 'react'
 import { apiGet, apiPost, validateVaultPath, pickFolder, oplogUrl } from '../api.js'
 import { refreshState, getSnapshot, subscribe } from '../store.js'
 import { useSyncExternalStore } from 'react'
+import { VaultCard } from './VaultCard.js'
 
 interface Candidate { path: string; name: string }
 interface OpRow { ts?: number; action?: string; path?: string; code?: string; outcome?: string }
@@ -171,33 +172,15 @@ export function SettingsPage(): React.ReactElement {
         React.createElement('button', { className: 'obw-btn', onClick: () => add(c.path, c.name, true) }, '连接'),
       )),
     ),
-    vaults.map((v) => React.createElement('div', {
+    vaults.map((v) => React.createElement(VaultCard, {
       key: v.id,
-      style: { border: '1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.14))', borderRadius: 12, padding: '10px 14px', margin: '8px 0' },
-    },
-      React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } },
-        React.createElement('strong', {}, v.name),
-        v.active && React.createElement('span', { style: { color: 'var(--dsw-alias-state-success-primary, #68d89b)', fontSize: 12 } }, '● 已连接'),
-        React.createElement('span', { className: 'obw-muted', style: { flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, v.path),
-        !v.active && React.createElement('button', { className: 'obw-btn', onClick: () => apiPost('/obsidian-workbench/vaults', { action: 'activate', id: v.id }).then(() => void refreshState()) }, '连接'),
-        React.createElement('button', { className: 'obw-btn', onClick: () => rebuild(v.id) }, '重建索引'),
-        React.createElement('button', {
-          className: 'obw-btn',
-          style: v.allowWrite ? { color: 'var(--dsw-alias-state-warn-primary, #d29922)' } : {},
-          title: v.allowWrite ? '关闭该 Vault 的写入授权（回到只读）' : '开启 AI 辅助编辑模式：手动保存免审批，AI 修改仍需 Diff 接受',
-          onClick: () => toggleWrite(v.id, !v.allowWrite),
-        }, v.allowWrite ? '编辑：开' : '编辑：关'),
-        React.createElement('button', {
-          className: 'obw-btn obw-btn-danger',
-          onClick: () => remove(v.id),
-        }, confirmRemove === v.id ? '确认断开？' : '断开'),
-      ),
-      React.createElement('div', { className: 'obw-muted', style: { marginTop: 6 } },
-        'Markdown 文件：' + ((v.stats as Record<string, unknown> | null)?.files ?? '索引中…') +
-        ' · ' + ((v.stats as Record<string, unknown> | null)?.headings ?? 0) + ' 标题 · 后端 ' + ((v.stats as Record<string, unknown> | null)?.backend ?? '-') +
-        ' · 写入：' + (v.allowWrite ? '允许（AI 辅助编辑）' : '只读'),
-      ),
-    )),
+      vault: v,
+      confirmRemove: confirmRemove === v.id,
+      onRebuild: () => rebuild(v.id),
+      onRemove: () => remove(v.id),
+      onToggleWrite: () => toggleWrite(v.id, !v.allowWrite),
+      rebuildBusy: busy,
+    })),
     vaults.length === 0 && React.createElement('div', { className: 'obw-muted', style: { margin: '10px 0' } }, '尚未连接任何 Vault：填写路径或点击“选择文件夹…”。'),
     React.createElement('div', { style: { marginTop: 12, padding: '10px 14px', border: '1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.14))', borderRadius: 12 } },
       React.createElement('div', { style: { fontWeight: 600, marginBottom: 6 } }, '写入与安全状态'),

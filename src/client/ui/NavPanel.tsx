@@ -6,8 +6,9 @@
  */
 import React, { useEffect, useState, useCallback, useRef } from 'react'
 import { apiGet, enc } from '../api.js'
-import { getSnapshot, subscribe, openNoteInReader, toggleLeft } from '../store.js'
+import { activateVault, getSnapshot, subscribe, openNoteInReader, toggleLeft } from '../store.js'
 import { useSyncExternalStore } from 'react'
+import { useVault } from '../vault/useVault.js'
 import {
   IconFolder, IconFolderOpen, IconFile, IconSearch, IconTag, IconClock,
   IconClose, IconChevronRight, IconChevronDown,
@@ -136,9 +137,14 @@ export function NavPanel(): React.ReactElement {
   const [searching, setSearching] = useState(false)
   const [loadingTree, setLoadingTree] = useState(false)
   const searchRef = useRef<HTMLInputElement | null>(null)
+  // Gate 1：切换 Vault 的"立即反馈"——目标 id 先行落到选择框，状态机走 connecting/indexing
+  const [switchingTo, setSwitchingTo] = useState('')
 
   const vaultId = snap.state?.activeVaultId ?? ''
   const vaults = snap.state?.vaults ?? []
+  const selectValue = switchingTo || vaultId
+  const targetId = selectValue
+  const targetPhase = useVault(targetId)
 
   const loadTree = useCallback((): void => {
     if (!vaultId) return
@@ -195,8 +201,17 @@ export function NavPanel(): React.ReactElement {
   }
 
   const activate = (id: string): void => {
-    void import('../store.js').then((mod) => mod.activateVault(id))
+    if (!id) return
+    setSwitchingTo(id)
+    const result = activateVault(id)
+    // 重复点击进行中的 Vault：连接器拒绝，选择框回到真实活动值
+    if (!result.accepted && result.reason === 'busy') setSwitchingTo('')
   }
+
+  // 后端确认 activeVaultId 切换完成后，选择框回到真实活动值
+  useEffect(() => {
+    if (switchingTo && snap.state?.activeVaultId === switchingTo) setSwitchingTo('')
+  }, [switchingTo, snap.state?.activeVaultId])
 
   const activePath = snap.openNote?.relPath ?? ''
 
@@ -212,11 +227,18 @@ export function NavPanel(): React.ReactElement {
       React.createElement('span', { className: 'obw-nav-title' }, 'Obsidian 笔记'),
       React.createElement('select', {
         className: 'obw-nav-vault',
-        value: vaultId,
+        value: selectValue,
         title: '切换 Vault',
         onChange: (e: { target: { value: string } }) => activate(e.target.value),
       }, vaults.map((v) => React.createElement('option', { key: v.id, value: v.id }, v.name))),
       React.createElement('button', { className: 'obw-tb-btn obw-tb-btn-ghost', title: '关闭导航', 'aria-label': '关闭导航', onClick: () => toggleLeft(false) }, React.createElement(IconClose, { size: 14 })),
+    ),
+    (targetPhase.phase === 'connecting' || targetPhase.phase === 'indexing' || targetPhase.phase === 'error') && React.createElement('div', { className: 'obw-nav-status obw-nav-status-' + targetPhase.phase },
+      React.createElement('span', { className: 'obw-nav-status-text' },
+        targetPhase.glyph + ' ' + targetPhase.statusText +
+        (targetPhase.phase === 'indexing' && targetPhase.elapsedText !== '—' ? '（' + targetPhase.elapsedText + '）' : ''),
+      ),
+      targetPhase.phase === 'error' && React.createElement('button', { className: 'obw-nav-status-retry', onClick: targetPhase.retry }, '重试'),
     ),
     !vaultId && React.createElement('div', { className: 'obw-nav-empty' },
       React.createElement('div', { className: 'obw-nav-empty-title' }, '尚未配置 Vault'),

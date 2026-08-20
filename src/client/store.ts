@@ -5,6 +5,8 @@
 import { apiGet, apiPost } from './api.js'
 import type { WorkbenchState } from './api.js'
 import type { AiRequestEnvelope, AiRequestPhase, AiRequestStatus } from './ai-request.js'
+import { createVaultConnector, type VaultConnectResult } from './vault/connector.js'
+import type { VaultPhaseState } from './vault/state.js'
 
 export type { AiRequestEnvelope, AiRequestPhase, AiRequestStatus }
 
@@ -85,6 +87,8 @@ export interface WorkbenchSnapshot {
   pendingAiAction: AiRequestEnvelope | null
   aiRequestStatus: AiRequestStatus | null
   activeSessionId: string
+  /** Gate 1：每个 Vault 的连接状态机（disconnected/connecting/connected/indexing/error）。 */
+  vaultPhases: Record<string, VaultPhaseState>
   version: number
 }
 
@@ -138,6 +142,7 @@ let snapshot: WorkbenchSnapshot = {
   pendingAiAction: null,
   aiRequestStatus: null,
   activeSessionId: '',
+  vaultPhases: {},
   version: 0,
 }
 
@@ -311,13 +316,62 @@ export function clearAiRequestStatus(): void {
   emit()
 }
 
-export async function activateVault(id: string): Promise<void> {
-  try {
-    const data = await apiPost('/obsidian-workbench/vaults', { action: 'activate', id })
-    if (data && data.ok) await refreshState()
-  } catch {
-    /* 静默 */
-  }
+/** Gate 1：切换/连接 Vault。pending（connecting/indexing）时拒绝重复点击。 */
+export function activateVault(id: string): VaultConnectResult {
+  return vaultConnector.connect(id)
+}
+
+/**
+ * Gate 1：Vault 连接编排器（真实 API + 真实时钟）。
+ * activate 成功 → 进入 indexing 并轮询 /state，直到 stats 可见且后端不再索引中。
+ * onState：写入 vaultPhases 快照；收敛到 connected/error 后同步一次完整状态。
+ */
+const vaultConnector = createVaultConnector({
+  api: {
+    async activate(id: string): Promise<{ ok: boolean; message?: string }> {
+      try {
+        const data = await apiPost('/obsidian-workbench/vaults', { action: 'activate', id })
+        return { ok: !!(data && data.ok), message: (data && data.message) || '' }
+      } catch (error) {
+        return { ok: false, message: String((error as Error)?.message ?? error) }
+      }
+    },
+    async fetchIndex(id: string) {
+      const data = await apiGet('/obsidian-workbench/state')
+      const vault = data && data.ok && Array.isArray(data.vaults) ? data.vaults.find((v: any) => v.id === id) : null
+      const stats = vault?.stats ?? null
+      return {
+        files: stats?.files,
+        headings: stats?.headings,
+        lastIndexAt: stats?.lastSyncAt,
+        indexing: !!vault?.indexing,
+        ready: !!stats && !vault?.indexing && (stats.files > 0 || stats.lastSyncAt != null),
+      }
+    },
+  },
+  onState(vaultId: string, phase: VaultPhaseState): void {
+    setVaultPhase(vaultId, phase)
+    // 收敛到终态后同步一次完整状态（activeVaultId / vaults[].stats 等）
+    if (phase.phase === 'connected' || phase.phase === 'error') void refreshState()
+  },
+})
+
+/** Gate 1：写入某个 Vault 的连接状态机快照。 */
+export function setVaultPhase(vaultId: string, phase: VaultPhaseState): void {
+  snapshot = { ...snapshot, vaultPhases: { ...snapshot.vaultPhases, [vaultId]: phase } }
+  emit()
+}
+
+/** Gate 1：重试（error → connecting）。重复点击由连接器 busy 保护。 */
+export function retryVault(id: string): VaultConnectResult {
+  return vaultConnector.connect(id)
+}
+
+/** Gate 1：重置状态机（例如断开 Vault 后）。 */
+export function clearVaultPhase(vaultId: string): void {
+  if (!snapshot.vaultPhases[vaultId]) return
+  snapshot = { ...snapshot, vaultPhases: { ...snapshot.vaultPhases, [vaultId]: { phase: 'disconnected' } } }
+  emit()
 }
 
 /** 打开笔记（推进 reader 历史栈）。 */

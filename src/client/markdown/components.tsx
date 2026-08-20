@@ -11,6 +11,7 @@ import React, { useState, useEffect } from 'react'
 import { MarkdownReader, type RenderHandlers } from './renderer.js'
 import { slugifyHeading } from './anchors.js'
 import { shouldBlockEmbed } from './obsidian-embed.js'
+import { Callout } from './Callout.js'
 
 export interface ComponentContext {
   vaultId?: string
@@ -142,27 +143,6 @@ function Heading(props: {
   return React.createElement(tag, { className: 'obw-heading obw-heading-' + props.level, 'data-anchor': anchor, id: 'obw-h-' + anchor }, props.children)
 }
 
-function CalloutView(props: {
-  'data-callout-type'?: string
-  'data-callout-title'?: string
-  children?: React.ReactNode
-}): React.ReactElement {
-  const type = (props['data-callout-type'] ?? 'note').toLowerCase()
-  const title = props['data-callout-title']
-  const icons: Record<string, string> = {
-    note: 'ℹ', warning: '⚠', tip: '💡', info: 'ℹ', danger: '⛔',
-    important: '❗', success: '✔', question: '❓', fail: '✖', error: '✖',
-    caution: '⚠', example: '✎', quote: '❝', abstract: '◫', bug: '✖', check: '✔', todo: '☑',
-  }
-  return React.createElement('div', { className: 'obw-callout obw-callout-' + type },
-    React.createElement('div', { className: 'obw-callout-head' },
-      React.createElement('span', { className: 'obw-callout-icon' }, icons[type] ?? 'ℹ'),
-      React.createElement('span', { className: 'obw-callout-title' }, title && title.trim() ? title : type.toUpperCase()),
-    ),
-    React.createElement('div', { className: 'obw-callout-body' }, props.children),
-  )
-}
-
 /** note embed：解析目标 → 递归 MarkdownReader（深度限制 + 循环检测）。 */
 function EmbedView(props: {
   'data-embed-target'?: string
@@ -266,7 +246,7 @@ export function MarkdownComponents(handlers: RenderHandlers, ctx: ComponentConte
     em: passthrough('em'),
     del: passthrough('del'),
     // Obsidian 自定义元素
-    'obw-callout': (p: Record<string, unknown>) => React.createElement(CalloutView, p) as React.ReactNode,
+    'obw-callout': (p: Record<string, unknown>) => React.createElement(Callout, p as React.ComponentProps<typeof Callout>) as React.ReactNode,
     'obw-embed': (p: Record<string, unknown>) => React.createElement(EmbedView, { ...p, handlers, ctx } as any) as React.ReactNode,
     'obw-embed-error': (p: Record<string, unknown>) => React.createElement('div', { className: 'obw-embed obw-embed-err' }, '⚠ 非法嵌入目标：' + String((p as any)['data-embed-target'] ?? '')) as React.ReactNode,
   }
