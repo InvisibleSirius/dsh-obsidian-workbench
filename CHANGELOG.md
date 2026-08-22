@@ -1,5 +1,13 @@
 # CHANGELOG — dsh-obsidian-workbench
 
+## Unreleased
+
+### 修复
+
+- Harness 与 Obsidian HUD 的思考气泡锚点从鲸鱼右上方尾巴附近移动到头顶，并改为向左上方漂移。
+- Harness 端使用内置 DeepSeek 品牌蓝主题变量，Obsidian 端对应使用浅色 `#4176E6`、深色 `#5686FE`，避免主题强调色把鲸鱼染成非品牌色。
+- 双端 UI 契约新增气泡头顶坐标、禁止尾部 `right` 锚点、品牌色和动画漂移方向回归检查。
+
 ## 1.2.0-alpha.6（2026-08-22）DeepSeek 小鲸鱼 HUD
 
 ### 新功能

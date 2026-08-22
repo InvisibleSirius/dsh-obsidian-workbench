@@ -19,7 +19,7 @@ Version `1.2.0-alpha.6` includes:
 - approval handoff for Obsidian-origin turns: Harness permission requests appear inside the native HUD and can be rejected or granted once without switching to the web UI.
 - a simplified command surface: the redundant `⌘K` overlay was removed from both HUDs, eliminating its blocking grey backdrop; use the visible mode/actions or type `/` in the composer instead.
 - a theme-safe answer surface: the expanded HUD now uses the active light/dark panel color instead of a dark fallback blended over light themes.
-- a DeepSeek whale launcher across Harness and Obsidian; while a request is queued or streaming, the whale gently bobs and emits thought bubbles;
+- an official DeepSeek-blue whale launcher across Harness and Obsidian; while a request is queued or streaming, the whale gently bobs and emits thought bubbles above its head, away from the raised tail;
 - a blue animated `回答完成` completion state in the native Obsidian HUD, with `prefers-reduced-motion` support.
 
 Context metadata can be synchronized locally for preview, but note content enters an AI request only after the user clicks Send. A busy session or non-empty composer draft queues the HUD request without overwriting user input.
