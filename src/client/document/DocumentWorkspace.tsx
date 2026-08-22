@@ -7,7 +7,7 @@
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { useSyncExternalStore } from 'react'
-import { getSnapshot, subscribe, setRightWidth, setAsideTab, toggleAside, setFocused, clearAiRequestStatus } from '../store.js'
+import { getSnapshot, subscribe, setRightWidth, setAsideTab, toggleAside, setFocused, clearAiRequestStatus, setSelectionText } from '../store.js'
 import { useNoteDocument, computeDiff } from './useNoteDocument.js'
 import { DocumentHeader } from './DocumentHeader.js'
 import { OutlinePanel } from './OutlinePanel.js'
@@ -21,6 +21,7 @@ import type { ProposalView } from '../api.js'
 import { cancelAiAction } from '../api.js'
 import { useReadingSelection } from './useReadingSelection.js'
 import type { ReadingSelectionController, ReadingSelectionSnapshot } from './useReadingSelection.js'
+import { DeepSeekWhale } from '../brand/DeepSeekWhale.js'
 
 /** 画布最大宽度（阅读舒适度）。 */
 const CANVAS_MAX = 820
@@ -185,7 +186,7 @@ function ProposalCard(props: { p: ProposalView; accepted: boolean; onAccept(): v
   },
     React.createElement('div', { className: 'obw-proposal-head' },
       React.createElement('div', { className: 'obw-proposal-title' },
-        React.createElement('span', { className: 'obw-proposal-icon', 'aria-hidden': true }, '✦'),
+        React.createElement(DeepSeekWhale, { size: 15, className: 'obw-proposal-icon' }),
         React.createElement('span', { className: 'obw-proposal-reason' }, 'AI 修改建议 · ' + (p.reason || '修改')),
       ),
       React.createElement('div', { className: 'obw-proposal-meta' },
@@ -398,7 +399,7 @@ function AiRequestStatusCard(props: { status: ReturnType<typeof getSnapshot>['ai
     'aria-label': 'AI 编辑请求状态',
   },
     React.createElement('div', { className: 'obw-ai-request-summary' },
-      React.createElement('span', { className: 'obw-ai-request-icon', 'aria-hidden': true }, '✦'),
+      React.createElement(DeepSeekWhale, { size: 14, thinking: status.phase === 'queued', className: 'obw-ai-request-icon' }),
       React.createElement('span', { className: 'obw-ai-request-label' }, envelope.operation + ' · ' + phaseLabel),
       React.createElement('span', { className: 'obw-ai-request-count' }, Array.from(envelope.selection).length + ' 字'),
       status.phase !== 'cancelled' && React.createElement('button', {
@@ -441,12 +442,15 @@ export function DocumentWorkspace(): React.ReactElement {
   }, [])
 
   const onReadingSelection = useCallback((anchor: SelectionGeometry | null): void => {
+    setSelectionText(anchor?.text ?? '', anchor?.line)
     setSelectionAnchor(anchor ? { ...anchor, source: 'reading' } : null)
   }, [])
   const onEditingSelection = useCallback((anchor: SelectionGeometry | null): void => {
+    setSelectionText(anchor?.text ?? '', anchor?.line)
     setSelectionAnchor(anchor ? { ...anchor, source: 'editing' } : null)
   }, [])
   const onSplitSelection = useCallback((anchor: SelectionGeometry | null): void => {
+    setSelectionText(anchor?.text ?? '', anchor?.line)
     setSelectionAnchor(anchor ? { ...anchor, source: 'split' } : null)
   }, [])
 
@@ -462,6 +466,7 @@ export function DocumentWorkspace(): React.ReactElement {
   // 模式/笔记切换时关闭旧选区，避免把旧文本提交到新笔记。
   useEffect(() => {
     readingSelectionControllerRef.current?.clear()
+    setSelectionText('')
     setSelectionAnchor(null)
   }, [snap.docMode, snap.openNote?.vaultId, snap.openNote?.relPath])
 

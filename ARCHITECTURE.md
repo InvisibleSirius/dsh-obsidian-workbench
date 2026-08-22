@@ -11,7 +11,8 @@
     │  ├─ indexer.ts                node:sqlite FTS5 索引（CJK 逐字分词）+ 线性兜底 + 反链/标签/最近
     │  ├─ service.ts                VaultService 编排层（生命周期/只读访问/上下文包/索引调度）
     │  ├─ write.ts                  受控写入（模式门+审批门+diff+备份+原子写+冲突+日志）
-    │  ├─ context-bus.ts            会话级待注入上下文（agent/inbox/inserted 时 agent.inject）
+    │  ├─ context-bus.ts            会话级待注入上下文（systemPrompt 渲染 + pre-step 消费）
+    │  ├─ hud-bridge.ts             HUD 请求 broker、0600 token、会话事件流式投影
     │  ├─ tools.ts                  obsidian_* 模型工具注册（defineTool）
     │  └─ web.ts                    /obsidian-workbench/* HTTP API（client 面板消费）
     ├─ src/shared/
@@ -20,8 +21,9 @@
     ├─ src/client/
     │  ├─ index.ts                  client 插件入口（slots 注册 + CSS）
     │  ├─ api.ts / store.ts         fetch 封装 / 全局 store（useSyncExternalStore）
-    │  └─ ui/                       Workbench(抽屉) NavPanel Reader ContextDock InputButton CitationsTail SettingsPage FooterButton
-    └─ test/                        node:test 单元与安全测试（34 项）
+    │  └─ ui/                       Workbench/DocumentWorkspace/Hud/NavPanel/ContextDock/InputButton/CitationsTail/SettingsPage
+    ├─ obsidian-companion/          Obsidian 桌面 HUD（manifest/main/styles）
+    └─ test/                        node:test 单元、集成、安全、契约与可选浏览器测试
 
 ## 2. 装配与生命周期
 
@@ -40,15 +42,18 @@
 | settings.section | list | Vault 配置页 |
 | sidebar.footer.action | list | 侧栏底部入口 |
 
+`HudSurface` 也挂在插件自己的 `shell.overlay` 根节点内，不占用或替换 Harness composer；真正的发送仍通过 strict-session `InputButton` 持有的 `inputActions.setDraft/submit` 完成。
+
 说明：sidebar / conversation / details 均为 single 且已被框架占用（替换会破坏 Workspace/会话/Tool Details），故左侧导航与右侧阅读采用 shell.overlay 抽屉而非替换列——详见 IMPLEMENTATION_PLAN.md 1.4 的 Slot Catalog 审计。
 
 ## 4. 数据流
 
 1. **读**：client → GET /obsidian-workbench/note → VaultService.readNote → paths 防护（resolveReadPath=字符串越界拒绝+逐层 realpath 逃逸拒绝+NFC 规范化）→ 断言（普通文件/大小/二进制）→ markdown 解析 → 切片（heading/行号/字符上限）→ 返回 text/citation/outline/truncated。
 2. **检**：indexer 走查 .md → 解析 → files/headings/links/tags/docs/fts 五表 + 最近表；检索用 CJK 逐字 AND 查询（unicode61 每字一 token）；node:sqlite 不可用时回退线性扫描。
-3. **上下文注入**：client POST /context（add/remove/clear）→ ContextBus 按 session 暂存（TTL 30min、上限 8 段）→ 下一条用户消息入队时 agent/inbox/inserted 事件触发 agent.inject（vision-qwen 同款生产模式）→ chips 同步显示预算与截断。
+3. **上下文注入**：client POST /context（add/remove/clear）→ ContextBus 按 session 暂存（TTL 30min、上限 8 段）→ `systemPrompt.section` 为该会话下一轮渲染上下文 → `agent/pre-step` 第 1 步消费 → chips 同步显示预算与截断。
 4. **引用**：模型输出 [vault:...]；client 的 conversationEvents 定义累计每轮 assistant 文本 → turnTail 选择器命中 → 渲染来源卡片 → 点击解析 vault 名 → openNoteInReader 定位。
 5. **写**：writeMode/allowWrite 同步门（默认拒）→ 读快照 → approval.request 审批（fail-closed）→ 重读哈希比对（冲突检测）→ 备份 → 同目录 tmp+rename 原子写 → 触发索引增量同步 → 操作日志（ops.jsonl）。
+6. **HUD**：Obsidian 伴侣每 650ms 捕获活动 Markdown view/选区 → bearer-auth 的 `/bridge/external-context` 本机心跳（20s fresh）→ 用户点击发送后创建 immutable context snapshot → 空闲 session-scope InputButton claim → VaultService 再校验 Vault/路径并写入 ContextBus → 可见 composer 确认草稿发布后 `/bridge/submitted` → `inputActions.submit()` → host `session/event` 按 baseline seq + target turn 聚合 chunk/message/end → 两个 HUD 轮询同一结果。
 
 ## 5. 关键设计决策
 
@@ -57,6 +62,8 @@
 - **fail-closed**：写模式门、审批门、路径门、冲突门任一失败即拒绝；工具错误返回结构化 { ok:false, code } 而非抛异常伪造结果。
 - **默认只读**：授权（确认）、写开关、审批三层独立；未授权目录不出现在任何工具结果中。
 - **不修改 Harness 核心**：所有能力经既有 Slot/服务/工具注册点实现；卸载即净（fiber dispose + 路由注销 + profile 条目移除）。
+- **两阶段 HUD 提交**：claim 只进入 `preparing`；只有 InputState 已观察到完全一致的可见草稿才进入 `submitted` 并调用公开 submit action，避免“显示已发送但实际仍是草稿”。
+- **外部上下文不等于授权**：伴侣的 vaultName/path 不能扩大访问面，只有与 Harness 已确认 Vault 匹配且能通过 `buildContextEntries` 的条目才进入模型上下文。
 
 ## 6. 扩展预留（后续模块，不放入本包单文件）
 

@@ -9,18 +9,20 @@
 #   DSH_PROFILE  目标 profile 名（默认 web）
 #   DSH_HOME     隔离 Home（默认 $HOME/.dsh；设置后绝不读写 ~/.dsh）
 #   WEB_URL      健康检查基址（默认 http://127.0.0.1:3080）
-#   RESTART_MODE web-restart（默认，POST /web-restart）| profile（dev-profile.mjs stop/start）
+#   RESTART_MODE launchctl（默认，生产 LaunchAgent）| web-restart（兼容）| profile（dev-profile.mjs stop/start）
+#   DSH_LAUNCH_LABEL 生产 LaunchAgent 标签（默认 local.deepseek-harness-web）
 #   DSH_PORT     配合 RESTART_MODE=profile 使用
 #   TARBALL      打包产物路径（必填或 argv[1]）
 #
-# 注意：默认 RESTART_MODE=web-restart 会重启承载当前会话的生产服务——
+# 注意：默认 RESTART_MODE=launchctl 会重启承载当前会话的生产服务——
 # 必须由外部终端/Kimi K3 执行，不得从 DeepSeek Web 会话内部运行。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PROFILE="${DSH_PROFILE:-web}"
 WEB_URL="${WEB_URL:-http://127.0.0.1:3080}"
-RESTART_MODE="${RESTART_MODE:-web-restart}"
+RESTART_MODE="${RESTART_MODE:-launchctl}"
+LAUNCH_LABEL="${DSH_LAUNCH_LABEL:-local.deepseek-harness-web}"
 PORT="${DSH_PORT:-3180}"
 TARBALL="${1:-${TARBALL:-}}"
 # DSH_HOME 隔离：DSH_ROOT / PROFILE_DIR / PROFILE_LOG / RELEASE_LOG
@@ -32,6 +34,11 @@ if [ -z "$TARBALL" ] || [ ! -f "$TARBALL" ]; then
   echo "usage: $0 <plugin.tgz>  （或 TARBALL=<path> $0）" >&2
   exit 2
 fi
+
+# dsh plugin add 最终会从 profile 目录调用 pnpm。若保留调用方传入的裸相对路径，
+# pnpm 会把 `plugin.tgz` 误判为 registry 包名；在任何备份或安装动作前固定为绝对路径。
+TARBALL_DIR="$(cd "$(dirname "$TARBALL")" && pwd -P)"
+TARBALL="$TARBALL_DIR/$(basename "$TARBALL")"
 
 log() { echo "[release] $*" | tee -a "$LOG"; }
 fail() { echo "[release] FATAL: $*" | tee -a "$LOG" >&2; }
@@ -70,6 +77,8 @@ restart_once() {
   if [ "$RESTART_MODE" = "profile" ]; then
     DSH_HOME="$DSH_ROOT" DSH_PROFILE="$PROFILE" DSH_PORT="$PORT" node "$ROOT/scripts/dev-profile.mjs" stop || true
     DSH_HOME="$DSH_ROOT" DSH_PROFILE="$PROFILE" DSH_PORT="$PORT" node "$ROOT/scripts/dev-profile.mjs" start
+  elif [ "$RESTART_MODE" = "launchctl" ]; then
+    launchctl kickstart -k "gui/$(id -u)/$LAUNCH_LABEL"
   else
     curl -s -X POST --max-time 30 "$WEB_URL/web-restart" -o /dev/null
     sleep 3
@@ -93,7 +102,7 @@ rollback() {
   if wait_http; then
     echo "[release] 回滚完成：服务已恢复，基线配置已还原。原因：$reason" | tee -a "$LOG"
   else
-    echo "[release] 回滚失败：服务未恢复，请人工介入（备份在 $BACKUP_DIR）。原因：$reason" | tee -a "$LOG"
+    echo "[release] 回滚失败：服务未恢复，请人工介入（备份在 ${BACKUP_DIR}）。原因：$reason" | tee -a "$LOG"
     exit 1
   fi
   exit 1
@@ -104,7 +113,7 @@ if [ ! -d "$PROFILE_DIR" ]; then fail "profile 目录不存在：$PROFILE_DIR"; 
 if ! command -v dsh >/dev/null 2>&1; then fail "dsh CLI 不在 PATH"; exit 2; fi
 if ! command -v pnpm >/dev/null 2>&1; then fail "pnpm 不在 PATH"; exit 2; fi
 if ! health "$WEB_URL/"; then fail "发布前服务不可达：$WEB_URL"; exit 2; fi
-log "前置检查通过：$WEB_URL 可达（DSH_ROOT=$DSH_ROOT PROFILE=$PROFILE）"
+log "前置检查通过：${WEB_URL} 可达（DSH_ROOT=${DSH_ROOT} PROFILE=${PROFILE}）"
 
 # ── 1. 备份（MANIFEST 记录 DSH_ROOT/Profile；SHA256SUMS 覆盖全部恢复单元） ──
 mkdir -p "$BACKUP_DIR"
@@ -146,7 +155,11 @@ fi
 log "安装后本地 strict 身份契约通过"
 
 # ── 5. 仅一次重启 ──
-log "重启（模式=$RESTART_MODE，仅一次）"
+PROFILE_LOG_OFFSET=0
+if [ -f "$PROFILE_LOG" ]; then
+  PROFILE_LOG_OFFSET="$(wc -c < "$PROFILE_LOG" | tr -d ' ')"
+fi
+log "重启（模式=${RESTART_MODE}，仅一次）"
 restart_once
 if ! wait_http; then
   rollback "重启后 $WEB_URL 未恢复"
@@ -167,13 +180,23 @@ if ! health_until "$WEB_URL/" "" 10; then rollback "页面主体异常"; fi
 if ! health_until "$WEB_URL/" "@dsh-external/dsh-obsidian-workbench" 10; then rollback "boot entries 缺少 @dsh-external/dsh-obsidian-workbench"; fi
 if ! health_until "$WEB_URL/plugins/@dsh-external/dsh-obsidian-workbench/client.js" "__ModuleLoader__" 15; then rollback "client bundle 不可达"; fi
 log "Client Bundle 注册确认"
-if grep -q "loaded without registering" "$PROFILE_LOG" 2>/dev/null; then rollback "日志含 loaded without registering"; fi
-if grep -q "Failed to load plugins" "$PROFILE_LOG" 2>/dev/null; then rollback "日志含 Failed to load plugins"; fi
+if [ ! -f "$PROFILE_LOG" ]; then rollback "启动日志不存在：$PROFILE_LOG"; fi
+PROFILE_LOG_SIZE="$(wc -c < "$PROFILE_LOG" | tr -d ' ')"
+if [ "$PROFILE_LOG_SIZE" -lt "$PROFILE_LOG_OFFSET" ]; then
+  PROFILE_LOG_START=1
+else
+  PROFILE_LOG_START=$((PROFILE_LOG_OFFSET + 1))
+fi
+PROFILE_LOG_FRESH="$(tail -c +"$PROFILE_LOG_START" "$PROFILE_LOG")"
+if grep -Fq "loaded without registering" <<< "$PROFILE_LOG_FRESH"; then rollback "新启动日志含 loaded without registering"; fi
+if grep -Fq "Failed to load plugins" <<< "$PROFILE_LOG_FRESH"; then rollback "新启动日志含 Failed to load plugins"; fi
+if grep -Fq "ERR_MODULE_NOT_FOUND" <<< "$PROFILE_LOG_FRESH"; then rollback "新启动日志含 ERR_MODULE_NOT_FOUND"; fi
+if grep -Fq "EADDRINUSE" <<< "$PROFILE_LOG_FRESH"; then rollback "新启动日志含 EADDRINUSE"; fi
 log "无引导错误"
 
 # ── 9-10. 终态（strict live：Boot Entry / Client URL 全部 scoped，不接受 legacy） ──
 if node "$ROOT/scripts/verify-plugin-identity.mjs" --mode strict --profile "$PROFILE_DIR" --live "$WEB_URL/" >>"$LOG" 2>&1; then
-  log "发布成功：$TARBALL @ $WEB_URL（strict 身份契约全 PASS）"
+  log "发布成功：$TARBALL @ ${WEB_URL}（strict 身份契约全 PASS）"
   echo "[release] SUCCESS"
   exit 0
 else

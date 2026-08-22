@@ -9,6 +9,7 @@ import { getSnapshot, subscribe, toggleLeft, toggleRight, setLeftWidth, setRight
 import { useDockInsets } from '../layout/useDockInsets.js'
 import { NavPanel } from './NavPanel.js'
 import { DocumentWorkspace } from '../document/DocumentWorkspace.js'
+import { HudSurface } from './Hud.js'
 
 function Resizer(props: { side: 'left' | 'right'; current: number; onChange(w: number): void }): React.ReactElement {
   const dragging = React.useRef(false)
@@ -46,14 +47,28 @@ function Resizer(props: { side: 'left' | 'right'; current: number; onChange(w: n
   })
 }
 
+/** Always-visible edge handle; unlike the document header close action this also exists in empty state. */
+function RightCollapseHandle(): React.ReactElement {
+  return React.createElement('button', {
+    type: 'button',
+    className: 'obw-drawer-collapse obw-drawer-collapse-right',
+    title: '向右收起笔记栏',
+    'aria-label': '向右收起笔记栏',
+    onClick: () => toggleRight(false),
+  }, React.createElement('span', { 'aria-hidden': true }, '›'))
+}
+
 export function WorkbenchOverlay(): React.ReactElement {
   const snap = useSyncExternalStore(subscribe, getSnapshot)
   const layout = useDockInsets(snap)
+  const wasMedium = useRef(false)
 
-  // 中等宽度保留对话 + 文档双栏，插件左导航自动收起。
-  React.useEffect(() => {
-    if (layout.medium && snap.leftOpen) toggleLeft(false)
-  }, [layout.medium, snap.leftOpen])
+  // 进入中等宽度时收起已经打开的 dock；用户随后仍可手动打开临时覆盖式导航。
+  useEffect(() => {
+    const enteredMedium = layout.medium && !wasMedium.current
+    wasMedium.current = layout.medium
+    if (enteredMedium && snap.leftOpen) toggleLeft(false)
+  }, [layout.medium])
 
   // 挂载时拉取 Vault/配置状态
   React.useEffect(() => {
@@ -66,8 +81,8 @@ export function WorkbenchOverlay(): React.ReactElement {
     'data-obw-narrow': layout.narrow || undefined,
     style: { position: 'absolute', inset: 0, pointerEvents: 'none' },
   },
-    snap.leftOpen && !layout.medium && React.createElement('div', {
-      className: 'obw-drawer obw-drawer-left',
+    layout.leftPanelVisible && React.createElement('div', {
+      className: 'obw-drawer obw-drawer-left' + (layout.leftPanelOverlay ? ' obw-drawer-transient' : ''),
     },
       React.createElement(Resizer, { side: 'left', current: snap.leftWidth, onChange: setLeftWidth }),
       React.createElement(NavPanel),
@@ -77,12 +92,14 @@ export function WorkbenchOverlay(): React.ReactElement {
       className: 'obw-drawer obw-drawer-right',
     },
       React.createElement(Resizer, { side: 'right', current: snap.rightWidth, onChange: setRightWidth }),
+      React.createElement(RightCollapseHandle),
       React.createElement(DocumentWorkspace),
     ),
     // Focus / narrow note mode：文档占据左侧 inset 之后的全部主内容轨道。
     snap.rightOpen && (snap.focused || layout.mobileDocument) && React.createElement('div', {
       className: 'obw-drawer obw-drawer-right obw-drawer-focus',
     },
+      React.createElement(RightCollapseHandle),
       React.createElement(DocumentWorkspace),
     ),
     !snap.leftOpen && React.createElement('button', {
@@ -100,5 +117,6 @@ export function WorkbenchOverlay(): React.ReactElement {
       title: '返回对话',
       onClick: () => toggleRight(false),
     }, '对话'),
+    React.createElement(HudSurface),
   )
 }

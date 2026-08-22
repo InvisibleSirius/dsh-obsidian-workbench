@@ -1,0 +1,909 @@
+.dsh-hud-launcher {
+  position: fixed;
+  right: 22px;
+  bottom: 24px;
+  z-index: 2147483000;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 38px;
+  padding: 0 14px;
+  border: 1px solid color-mix(in srgb, var(--interactive-accent) 46%, var(--background-modifier-border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--interactive-accent) 12%, var(--background-secondary));
+  color: var(--text-normal);
+  box-shadow: 0 10px 32px rgba(0, 0, 0, .24);
+  cursor: pointer;
+  font-size: var(--font-ui-small);
+  font-weight: 600;
+}
+
+.dsh-hud-launcher:hover {
+  color: var(--interactive-accent);
+  transform: translateY(-1px);
+}
+
+.dsh-hud-launcher svg {
+  width: 16px;
+  height: 16px;
+}
+
+.dsh-deepseek-whale {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  color: var(--interactive-accent);
+  overflow: visible;
+}
+
+.dsh-deepseek-whale svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform-origin: 52% 56%;
+}
+
+.dsh-deepseek-whale::before,
+.dsh-deepseek-whale::after {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.dsh-deepseek-whale::before {
+  top: -2px;
+  right: -2px;
+  width: 3.5px;
+  height: 3.5px;
+}
+
+.dsh-deepseek-whale::after {
+  top: 2px;
+  right: 1px;
+  width: 2.25px;
+  height: 2.25px;
+}
+
+.dsh-deepseek-whale.is-thinking svg,
+.dsh-deepseek-whale-ribbon.is-thinking > svg {
+  animation: dsh-whale-think-bob 1.45s cubic-bezier(.45, .05, .55, .95) infinite;
+}
+
+.dsh-deepseek-whale.is-thinking::before {
+  animation: dsh-whale-thought-bubble 1.45s ease-out infinite;
+}
+
+.dsh-deepseek-whale.is-thinking::after {
+  animation: dsh-whale-thought-bubble 1.45s .32s ease-out infinite;
+}
+
+.dsh-hud-launcher-hidden,
+.dsh-hud-hidden {
+  display: none !important;
+}
+
+.dsh-hud {
+  position: fixed;
+  top: auto;
+  left: auto;
+  right: 22px;
+  bottom: 24px;
+  z-index: 2147483000;
+  display: flex;
+  flex-direction: column;
+  width: min(390px, calc(100vw - 20px));
+  height: min(610px, calc(100vh - 30px));
+  overflow: hidden;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--background-primary) 96%, transparent);
+  color: var(--text-normal);
+  box-shadow: 0 24px 72px rgba(0, 0, 0, .34), 0 4px 16px rgba(0, 0, 0, .16);
+  backdrop-filter: blur(18px);
+  animation: dsh-hud-in 180ms cubic-bezier(.2, .8, .2, 1) both;
+}
+
+/* Chromium's Popover API places the HUD in the browser Top Layer, above
+   Obsidian's editor, sidebars, menus and modal containers. The explicit box
+   reset prevents the user-agent popover stylesheet from centering the HUD. */
+.dsh-hud[popover] {
+  margin: 0;
+  padding: 0;
+}
+
+.dsh-hud[popover]:popover-open {
+  display: flex;
+}
+
+.dsh-hud-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 54px;
+  padding: 8px 9px 8px 14px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  cursor: grab;
+  user-select: none;
+}
+
+.dsh-hud-head:active {
+  cursor: grabbing;
+}
+
+.dsh-hud-brand,
+.dsh-hud-head-actions {
+  display: flex;
+  align-items: center;
+}
+
+.dsh-hud-brand {
+  min-width: 0;
+  gap: 9px;
+}
+
+.dsh-hud-brand > .dsh-deepseek-whale {
+  width: 17px;
+  height: 17px;
+  color: var(--interactive-accent);
+}
+
+.dsh-hud-title {
+  font-size: var(--font-ui-small);
+  font-weight: 650;
+  line-height: 1.25;
+}
+
+.dsh-hud-subtitle {
+  margin-top: 1px;
+  color: var(--text-faint);
+  font-size: 10px;
+}
+
+.dsh-hud-head-actions {
+  gap: 2px;
+}
+
+.dsh-hud-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.dsh-hud-icon-btn:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.dsh-hud-icon-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+.dsh-hud-pinned {
+  border-color: color-mix(in srgb, var(--interactive-accent) 46%, var(--background-modifier-border));
+}
+
+.dsh-hud-pinned .dsh-hud-head {
+  cursor: default;
+}
+
+.dsh-hud-icon-active {
+  background: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
+  color: var(--interactive-accent);
+}
+
+.dsh-hud-mode-switch {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 3px;
+  margin: 8px 12px 0;
+  padding: 3px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 9px;
+  background: var(--background-secondary-alt);
+}
+
+.dsh-hud-mode-switch button {
+  height: 27px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-faint);
+  box-shadow: none;
+  cursor: pointer;
+  font-size: 11px;
+}
+
+.dsh-hud-mode-switch button.is-active {
+  background: var(--background-secondary);
+  color: var(--text-normal);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .16);
+}
+
+.dsh-hud-context {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  margin: 10px 12px 8px;
+  padding: 7px 9px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 9px;
+  background: var(--background-secondary-alt);
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.dsh-hud-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--text-faint);
+}
+
+.dsh-hud-dot-on {
+  background: var(--color-green);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-green) 16%, transparent);
+}
+
+.dsh-hud-context-text {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dsh-hud-context-count {
+  flex: none;
+  color: var(--text-faint);
+  font-size: 10px;
+}
+
+.dsh-hud-mode-options {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 12px 8px;
+  color: var(--text-faint);
+  font-size: 10px;
+}
+
+.dsh-hud-mode-options select,
+.dsh-hud-mode-options input {
+  min-width: 0;
+  height: 28px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 7px;
+  background: var(--background-secondary);
+  color: var(--text-normal);
+  font-size: 11px;
+}
+
+.dsh-hud-mode-options select {
+  width: 94px;
+  padding: 0 6px;
+}
+
+.dsh-hud-mode-options input {
+  flex: 1;
+  padding: 0 8px;
+  font-family: var(--font-monospace);
+}
+
+.dsh-hud-selection-ok {
+  margin-left: auto;
+  color: var(--color-green);
+}
+
+.dsh-hud-selection-missing {
+  margin-left: auto;
+  color: var(--color-orange);
+}
+
+.dsh-hud-control-hidden {
+  display: none !important;
+}
+
+.dsh-hud-quick {
+  flex: none;
+  display: flex;
+  gap: 5px;
+  padding: 0 12px 10px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.dsh-hud-quick::-webkit-scrollbar {
+  display: none;
+}
+
+.dsh-hud-quick button,
+.dsh-hud-result-actions button {
+  flex: none;
+  min-height: 27px;
+  padding: 3px 9px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  box-shadow: none;
+  cursor: pointer;
+  font-size: 11px;
+}
+
+.dsh-hud-quick button:hover,
+.dsh-hud-result-actions button:hover {
+  border-color: color-mix(in srgb, var(--interactive-accent) 55%, transparent);
+  color: var(--text-normal);
+}
+
+.dsh-hud-result-actions button:disabled {
+  opacity: .4;
+  cursor: default;
+}
+
+.dsh-hud-answer {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  border-top: 1px solid var(--background-modifier-border);
+  border-bottom: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  scroll-behavior: smooth;
+}
+
+.dsh-hud-empty {
+  padding: 26px 19px 16px;
+  color: var(--text-faint);
+  font-size: 11.5px;
+  line-height: 1.6;
+  text-align: center;
+}
+
+.dsh-hud-empty.dsh-hud-question {
+  width: fit-content;
+  max-width: 86%;
+  margin: 12px 12px 2px auto;
+  padding: 7px 9px;
+  border-radius: 10px 10px 2px 10px;
+  background: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
+  color: var(--text-normal);
+  text-align: left;
+  white-space: pre-wrap;
+}
+
+.dsh-hud-answer-body {
+  padding: 8px 14px 18px;
+  font-size: 12px;
+  line-height: 1.62;
+}
+
+.dsh-hud-answer-body > :first-child {
+  margin-top: 0;
+}
+
+.dsh-hud-answer-body > :last-child {
+  margin-bottom: 0;
+}
+
+.dsh-hud-result-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 12px 12px;
+  overflow-x: auto;
+}
+
+.dsh-hud-citations {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0 12px 12px;
+}
+
+.dsh-hud-citations:empty,
+.dsh-hud-approval-wrap:empty,
+.dsh-hud-proposal-wrap:empty {
+  display: none;
+}
+
+.dsh-hud-citations-title {
+  color: var(--text-faint);
+  font-size: 10px;
+}
+
+.dsh-hud-citation,
+.dsh-hud-citations > button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--interactive-accent);
+  box-shadow: none;
+  cursor: pointer;
+  font-size: 10.5px;
+  text-align: left;
+}
+
+.dsh-hud-citation span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dsh-hud-approval {
+  margin: 8px 12px 12px;
+  padding: 11px;
+  border: 1px solid color-mix(in srgb, var(--color-orange, #f59e0b) 68%, var(--background-modifier-border));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--color-orange, #f59e0b) 9%, var(--background-secondary));
+}
+
+.dsh-hud-approval-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.dsh-hud-approval-head strong {
+  color: var(--color-orange, #f59e0b);
+  font-size: 11px;
+}
+
+.dsh-hud-approval-head code {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 9.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dsh-hud-approval-reason {
+  max-height: 150px;
+  overflow: auto;
+  color: var(--text-normal);
+  font-size: 10.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.dsh-hud-approval-note {
+  margin-top: 7px;
+  color: var(--text-faint);
+  font-size: 9.5px;
+  line-height: 1.45;
+}
+
+.dsh-hud-approval-error {
+  margin-top: 7px;
+  color: var(--color-red);
+  font-size: 10px;
+}
+
+.dsh-hud-approval-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 7px;
+  margin-top: 9px;
+}
+
+.dsh-hud-approval-actions button {
+  min-height: 29px;
+  padding: 3px 10px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 7px;
+  background: var(--background-primary);
+  color: var(--text-muted);
+  box-shadow: none;
+  cursor: pointer;
+  font-size: 10.5px;
+}
+
+.dsh-hud-approval-actions button:disabled {
+  opacity: .48;
+  cursor: default;
+}
+
+.dsh-hud-approval-actions .dsh-hud-approval-allow {
+  border-color: color-mix(in srgb, var(--color-orange, #f59e0b) 68%, transparent);
+  background: color-mix(in srgb, var(--color-orange, #f59e0b) 16%, var(--background-primary));
+  color: var(--text-normal);
+  font-weight: 600;
+}
+
+.dsh-hud-proposal {
+  margin: 8px 12px 12px;
+  padding: 10px;
+  border: 1px solid color-mix(in srgb, var(--interactive-accent) 38%, var(--background-modifier-border));
+  border-radius: 10px;
+  background: var(--background-secondary);
+}
+
+.dsh-hud-proposal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 5px;
+  font-size: 11px;
+}
+
+.dsh-hud-proposal-head strong {
+  color: var(--interactive-accent);
+}
+
+.dsh-hud-proposal-head span {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-faint);
+  font-size: 9.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dsh-hud-proposal-note {
+  margin-bottom: 7px;
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.dsh-hud-diff {
+  max-height: 230px;
+  overflow: auto;
+  padding: 5px 0;
+  border-radius: 7px;
+  background: var(--background-primary-alt);
+  font-family: var(--font-monospace);
+  font-size: 10.5px;
+  white-space: pre-wrap;
+}
+
+.dsh-hud-diff-line {
+  padding: 1px 8px;
+  overflow-wrap: anywhere;
+}
+
+.dsh-hud-diff-del {
+  background: color-mix(in srgb, var(--color-red) 13%, transparent);
+  color: var(--color-red);
+}
+
+.dsh-hud-diff-add {
+  background: color-mix(in srgb, var(--color-green) 13%, transparent);
+  color: var(--color-green);
+}
+
+.dsh-hud-proposal-actions {
+  display: flex;
+  gap: 7px;
+  margin-top: 8px;
+}
+
+.dsh-hud-proposal-actions button {
+  min-height: 28px;
+  padding: 3px 9px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  box-shadow: none;
+  cursor: pointer;
+  font-size: 11px;
+}
+
+.dsh-hud-proposal-actions .dsh-hud-proposal-accept {
+  border-color: color-mix(in srgb, var(--color-green) 55%, transparent);
+  background: color-mix(in srgb, var(--color-green) 12%, transparent);
+  color: var(--color-green);
+}
+
+.dsh-hud-proposal-message,
+.dsh-hud-proposal-success {
+  margin-top: 7px;
+  font-size: 10px;
+}
+
+.dsh-hud-proposal-message { color: var(--color-red); }
+.dsh-hud-proposal-success { color: var(--color-green); }
+
+.dsh-hud-composer {
+  position: relative;
+  flex: none;
+  padding: 9px 10px 10px;
+}
+
+.dsh-hud-composer-wrap {
+  position: relative;
+}
+
+.dsh-hud-composer textarea {
+  display: block;
+  width: 100%;
+  min-height: 64px;
+  max-height: 140px;
+  box-sizing: border-box;
+  resize: none;
+  padding: 8px 9px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 9px;
+  outline: none;
+  background: var(--background-secondary);
+  color: var(--text-normal);
+  font-family: var(--font-interface);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.dsh-hud-composer textarea:focus {
+  border-color: var(--interactive-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--interactive-accent) 14%, transparent);
+}
+
+.dsh-hud-composer-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 7px;
+}
+
+.dsh-hud-status {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: var(--text-faint);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dsh-hud-status-ready {
+  color: var(--color-green);
+}
+
+.dsh-hud-status-complete {
+  color: #397ee8;
+  background: linear-gradient(100deg, #397ee8 10%, #78b9ff 42%, #397ee8 72%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: dsh-status-complete-loading 1.35s linear infinite;
+  font-weight: 600;
+}
+
+.dsh-hud-send {
+  flex: none;
+  height: 29px;
+  padding: 0 12px;
+  border: 1px solid color-mix(in srgb, var(--interactive-accent) 58%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--interactive-accent) 18%, transparent);
+  color: var(--interactive-accent);
+  box-shadow: none;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.dsh-hud-send:disabled {
+  opacity: .4;
+  cursor: default;
+}
+
+.dsh-hud-slash-menu {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 4;
+  max-height: 230px;
+  overflow: auto;
+  padding: 5px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 9px;
+  background: var(--background-secondary);
+  box-shadow: 0 14px 38px rgba(0, 0, 0, .32);
+}
+
+.dsh-hud-slash-hidden,
+.dsh-selection-ai-menu-hidden {
+  display: none !important;
+}
+
+.dsh-hud-slash-menu button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 6px 7px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  box-shadow: none;
+  cursor: pointer;
+  font-size: 10.5px;
+  text-align: left;
+}
+
+.dsh-hud-slash-menu button.is-active {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.dsh-hud-slash-menu code {
+  min-width: 64px;
+  color: var(--interactive-accent);
+}
+
+.dsh-hud-resize {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  z-index: 6;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  cursor: nwse-resize;
+}
+
+.dsh-hud-resize::after {
+  content: "";
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid var(--text-faint);
+  border-bottom: 2px solid var(--text-faint);
+}
+
+.dsh-selection-ai-menu {
+  position: fixed;
+  z-index: calc(var(--layer-popover, 1000) + 2);
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 9px;
+  background: var(--background-primary);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, .32);
+}
+
+.dsh-selection-ai-menu button {
+  min-height: 28px;
+  padding: 3px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  box-shadow: none;
+  cursor: pointer;
+  font-size: 11px;
+}
+
+.dsh-selection-ai-menu button:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.dsh-hud-minimized {
+  width: min(310px, calc(100vw - 20px));
+  height: 46px;
+  border-radius: 999px;
+}
+
+.dsh-hud-minimized > :not(.dsh-hud-head) {
+  display: none;
+}
+
+.dsh-hud-minimized .dsh-hud-head {
+  min-height: 46px;
+  padding-block: 4px;
+  border-bottom: none;
+}
+
+.dsh-hud-minimized .dsh-hud-subtitle {
+  display: none;
+}
+
+@media (max-width: 600px) {
+  .dsh-hud {
+    right: 8px;
+    bottom: 8px;
+    width: calc(100vw - 16px);
+    height: min(650px, calc(100vh - 16px));
+  }
+
+  .dsh-hud-launcher {
+    right: 10px;
+    bottom: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dsh-hud,
+  .dsh-hud-launcher,
+  .dsh-hud-status-complete,
+  .dsh-deepseek-whale svg,
+  .dsh-deepseek-whale::before,
+  .dsh-deepseek-whale::after,
+  .dsh-deepseek-whale-ribbon > svg {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .dsh-deepseek-whale::before,
+  .dsh-deepseek-whale::after {
+    display: none;
+  }
+}
+
+@keyframes dsh-hud-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes dsh-whale-think-bob {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  35% { transform: translateY(-1.5px) rotate(-3deg); }
+  68% { transform: translateY(.5px) rotate(1.5deg); }
+}
+
+@keyframes dsh-whale-thought-bubble {
+  0%, 18% { opacity: 0; transform: translate(0, 2px) scale(.45); }
+  38% { opacity: .9; }
+  72% { opacity: .55; }
+  100% { opacity: 0; transform: translate(2px, -5px) scale(1.15); }
+}
+
+@keyframes dsh-status-complete-loading {
+  from { background-position: 110% 0; }
+  to { background-position: -110% 0; }
+}

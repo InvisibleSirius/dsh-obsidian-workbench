@@ -6,7 +6,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PROFILE="${DSH_PROFILE:-web}"
 WEB_URL="${WEB_URL:-http://127.0.0.1:3080}"
-RESTART_MODE="${RESTART_MODE:-web-restart}"
+RESTART_MODE="${RESTART_MODE:-launchctl}"
+LAUNCH_LABEL="${DSH_LAUNCH_LABEL:-local.deepseek-harness-web}"
 PORT="${DSH_PORT:-3180}"
 # DSH_HOME 隔离：DSH_ROOT / PROFILE_DIR / PROFILE_LOG / RELEASE_LOG
 source "$ROOT/scripts/dsh-paths.sh"
@@ -30,11 +31,13 @@ cp "$BACKUP_DIR/package.json" "$PROFILE_DIR/package.json"
 cp "$BACKUP_DIR/cordis.patch.yml" "$PROFILE_DIR/cordis.patch.yml"
 [ -f "$BACKUP_DIR/pnpm-lock.yaml" ] && cp "$BACKUP_DIR/pnpm-lock.yaml" "$PROFILE_DIR/pnpm-lock.yaml"
 (cd "$PROFILE_DIR" && DSH_HOME="$DSH_ROOT" pnpm install --offline --frozen-lockfile >/dev/null 2>&1 || DSH_HOME="$DSH_ROOT" pnpm install >/dev/null 2>&1 || true)
-echo "[rollback] profile 配置已还原（DSH_ROOT=$DSH_ROOT PROFILE=$PROFILE）" | tee -a "$LOG"
+echo "[rollback] profile 配置已还原（DSH_ROOT=${DSH_ROOT} PROFILE=${PROFILE}）" | tee -a "$LOG"
 
 if [ "$RESTART_MODE" = "profile" ]; then
   DSH_HOME="$DSH_ROOT" DSH_PROFILE="$PROFILE" DSH_PORT="$PORT" node "$ROOT/scripts/dev-profile.mjs" stop || true
   DSH_HOME="$DSH_ROOT" DSH_PROFILE="$PROFILE" DSH_PORT="$PORT" node "$ROOT/scripts/dev-profile.mjs" start
+elif [ "$RESTART_MODE" = "launchctl" ]; then
+  launchctl kickstart -k "gui/$(id -u)/$LAUNCH_LABEL"
 else
   curl -s -X POST --max-time 30 "$WEB_URL/web-restart" -o /dev/null
   sleep 3
@@ -47,5 +50,5 @@ for i in $(seq 1 30); do
   fi
   sleep 1
 done
-echo "[rollback] 服务未恢复，请人工介入（备份：$BACKUP_DIR）。" | tee -a "$LOG" >&2
+echo "[rollback] 服务未恢复，请人工介入（备份：${BACKUP_DIR}）。" | tee -a "$LOG" >&2
 exit 1

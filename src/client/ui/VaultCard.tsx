@@ -7,7 +7,6 @@
 import React from 'react'
 import type { VaultSummary } from '../api.js'
 import { useVault } from '../vault/useVault.js'
-import { vaultIndexStatusText } from '../vault/state.js'
 
 export function VaultCard(props: {
   vault: VaultSummary
@@ -33,10 +32,10 @@ export function VaultCard(props: {
 
   const primary = React.createElement('button', {
     className: 'obw-btn',
-    disabled: busy || props.rebuildBusy,
-    title: busy ? '操作进行中，请稍候' : failed ? '重新连接该 Vault' : '连接该 Vault',
+    disabled: busy || connected || props.rebuildBusy,
+    title: busy ? '操作进行中，请稍候' : connected ? '当前 Vault 已连接' : failed ? '重新连接该 Vault' : '连接该 Vault',
     onClick: failed ? retry : connect,
-  }, failed ? '重试' : (busy ? busyLabel : '连接'))
+  }, failed ? '重试' : connected ? '已连接' : (busy ? busyLabel : '连接'))
 
   return React.createElement('div', {
     className: 'obw-vault-card',
@@ -58,8 +57,7 @@ export function VaultCard(props: {
       React.createElement('span', { className: 'obw-vault-card-stat' }, '耗时 ', React.createElement('b', {}, elapsedText)),
     ),
     failed && React.createElement('div', { className: 'obw-vault-card-error' },
-      React.createElement('span', {}, (phaseState.error || '连接失败') + '　'),
-      React.createElement('button', { className: 'obw-btn', onClick: retry }, '重试'),
+      React.createElement('span', {}, phaseState.error || '连接失败'),
     ),
     React.createElement('div', { className: 'obw-vault-card-actions' },
       primary,
@@ -73,6 +71,7 @@ export function VaultCard(props: {
         className: 'obw-btn',
         style: v.allowWrite ? { color: 'var(--dsw-alias-state-warn-primary, #d29922)' } : {},
         title: v.allowWrite ? '关闭该 Vault 的写入授权（回到只读）' : '开启 AI 辅助编辑模式：手动保存免审批，AI 修改仍需 Diff 接受',
+        disabled: busy,
         onClick: props.onToggleWrite,
       }, v.allowWrite ? '编辑：开' : '编辑：关'),
       React.createElement('button', {

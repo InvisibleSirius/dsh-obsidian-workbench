@@ -338,6 +338,7 @@ export function registerObsidianTools(scope: ToolScope, service: VaultService, b
     description: '手动保存整篇笔记（编辑器全文件保存，显式用户行为，无需额外审批）。必须提供 expected_hash（上次读取得到的 contentHash）；文件在此期间被外部修改时拒绝覆盖并返回冲突信息（current_hash/current_content）。写开关关闭或 Vault 未授权写入时返回 write_disabled。成功返回新 content_hash 与 mtime。' + CITE,
     parameters: {
       vault_id: { type: 'string', description: 'Vault id（缺省用当前激活 Vault）' },
+      request_id: { type: 'string', required: true, description: '隐藏编辑信封中的 requestId；用于把建议绑定到唯一用户操作' },
       path: { type: 'string', required: true, description: '笔记相对路径' },
       content: { type: 'string', required: true, description: '保存的完整新内容（UTF-8）' },
       expected_hash: { type: 'string', required: true, description: '上次读取的 contentHash（冲突保护）' },
@@ -378,12 +379,13 @@ export function registerObsidianTools(scope: ToolScope, service: VaultService, b
       schema: { type: 'object', additionalProperties: false, properties: { text: { type: 'string', required: true } } },
       render: function (_args, value) { return [{ type: 'text', text: value.text }] },
     },
-    async execute(args: { vault_id?: string; path: string; old_text: string; new_text: string; reason?: string; expected_hash: string; selection_start?: number; selection_end?: number }, exec) {
+    async execute(args: { vault_id?: string; request_id: string; path: string; old_text: string; new_text: string; reason?: string; expected_hash: string; selection_start?: number; selection_end?: number }, exec) {
       const vault = service.vaultById(args.vault_id ?? '') ?? service.activeVault()
       if (!vault) return { text: JSON.stringify({ ok: false, code: 'no_vault', message: '未配置任何 Vault。' }) }
       const sessionId = (exec && typeof (exec as { agent?: { id?: string } }).agent?.id === 'string' ? (exec as { agent: { id: string } }).agent.id : '') || 'unknown'
       const result = service.createProposal({
         sessionId,
+        requestId: args.request_id,
         vaultId: vault.id,
         path: args.path,
         selectionStart: args.selection_start,

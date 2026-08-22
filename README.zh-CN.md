@@ -1,17 +1,15 @@
-# dsh-obsidian-workbench v1.1.0-alpha.2
+# dsh-obsidian-workbench v1.2.0-alpha.6
 
-> Alpha 2 验收（2026-08-19）：响应式文档头部覆盖 560/620/680/760/840px；原生阅读选区覆盖单行/反向/多行/跨段/底部/自动滚动，以及询问/改写/Esc/外部关闭；仅使用隔离 `obsidian-dev`（3180）与 `fixtures/vault-editor`，生产 3080 未触碰。
->
-> 发布门禁（2026-08-18 rc.1 复核）：typecheck 0 errors；lint 0 failed（27 文件）；测试 84/84；
-> 真实模型验收 Gate 3A/B（模型链对照）、Gate 4（AI 编辑端到端 27/27）、Gate 5（Sentinel 三问答 22/22）；
-> 打包产物安装/卸载/冷启动×3 全通过；Health 版本与 package.json 一致；
-> 旧名称 → scoped 名称迁移、成功发布、失败自动回滚、手工回滚已在隔离 Canary（3195）全链路演练通过；
-> 生产 3080 全程未受影响。详见 TEST_REPORT.md 与 RELEASE_CHECKLIST.md。
+> v1.2 Alpha 6（2026-08-22）：Harness 与 Obsidian HUD 统一使用 DeepSeek 小鲸鱼品牌图标；请求排队和回答期间显示鲸鱼起伏与思考气泡动画，原生 HUD 的“回答完成”改为蓝色流动高光状态。
 
 DeepSeek Harness 的 **Obsidian 研究工作台**：以对话为中心，同时阅读本机 Obsidian 笔记、检索知识库、引用原文并安全回写内容。
 
 - 左侧抽屉：Vault 导航（文件树 / 全文搜索 / 标签 / 最近打开）
 - 右侧抽屉：Markdown 阅读器（标题目录 / wikilink / 附件 / 原生选区工具栏 / 选中提问 / 前进后退 / 在 Obsidian 打开）
+- 右侧抽屉边缘：无论是否已打开笔记，都有独立的 `›` 收起柄，可随时向右关闭
+- AI HUD：`⌘⇧H` 打开，可拖动、缩放、固定与最小化；通过可见页签、快捷动作和输入框内 `/` 命令操作；自动选择 Obsidian 新鲜选区、工作台当前笔记或无上下文；回答实时回传
+- Obsidian 伴侣：在原生 Obsidian 窗口自动捕获活动 Markdown 笔记/选区，选区旁弹出 Ask/改写/精简/解释菜单；编辑与捕获只生成 Diff，确认前不写盘
+- 权限接力：由 Obsidian HUD 发起的 Harness 受保护操作会在同一 HUD 显示一次性权限卡；审批 ID、任务来源与会话必须全部匹配，重复或过期决定会被拒绝
 - 文档头部按容器宽度自适应：标题优先、低频操作收纳到“更多”，窄屏自动双行；阅读选区工具栏在多行、跨段、反向与滚动后保持原生选区和稳定锚点
 - 对话区完全保持原样：通过「加入上下文」chips 把笔记注入下一条消息；回答用 vault: 引用格式，消息下方自动出现可点击的来源卡片
 - 模型工具：obsidian_list_vaults / list_files / read_note / search / get_outline / get_backlinks / get_tags / get_note_metadata / get_context / open_note / index_status，以及受控写入 obsidian_create_note / append_note / update_note（默认关闭）
@@ -23,6 +21,23 @@ DeepSeek Harness 的 **Obsidian 研究工作台**：以对话为中心，同时�
 - 本地索引：node:sqlite FTS5（CJK 逐字检索）+ 线性兜底；增量更新、删除/重命名/修改、手动重建、索引状态
 - 路径防护：../、绝对路径、盘符、NUL、符号链接逃逸（读写双路径）、macOS NFD/NFC 规范化、二进制/超大文件拒绝、排除目录（.obsidian/.trash/.git 等）+ 用户规则
 - 引用格式：vault名 + 相对路径 + 可选标题 + 可选行号范围，工具输出、上下文注入、来源卡片共用同一格式
+
+## AI HUD（v1.2 Alpha 6）
+
+Harness 网页右下角的 `小鲸鱼 AI` 打开悬浮工作台；主快捷键为 `⌘⇧H`（兼容 `⌘⇧Space`）。原先重复的 `⌘K` 命令面板已移除，直接点击模式页签/快捷动作，或在输入框键入 `/` 即可选择命令。HUD 支持：
+
+- 自动识别上下文：20 秒内的新鲜 Obsidian 上下文优先，其次是工作台当前笔记/选区；也可强制选择“Obsidian / 工作台笔记 / 不附带”。
+- 快捷动作：总结、解释、找矛盾、提取待办；保留最近 8 条提问，只存浏览器 `localStorage`。
+- Notion 式操作：问 AI / 编辑选区 / 快速捕获三种模式，中文斜杠命令，拖动、缩放、固定到右侧，并持久化位置、尺寸和操作偏好。
+- 引用回跳：回答中的 `vault:` 引用可以直接打开原笔记/标题/行号，并返回此前阅读位置。
+- 受控写入：改写选区和快速捕获都先展示逐行 Diff；只有点击“确认写入”才会创建、追加或替换，放弃则磁盘不变。
+- 真实流式回传：请求只由空闲 Harness 会话领取；已有草稿或正在生成时保持排队，绝不覆盖草稿。
+- 明确发送边界：自动同步只在本机显示当前笔记/选区；只有点击“发送”后，选定上下文才进入模型请求。
+- 一会话一请求：同一会话一次只运行一个 HUD 问题；未领取的排队问题可取消，已经提交的模型回合不伪装成可取消。
+- 同端审批：当 Harness 工具需要权限时，Obsidian HUD 立即切换为“等待权限确认”，展示请求原因并提供“拒绝／允许一次”；处理后同一模型回合继续或安全结束。
+- 品牌与状态动画：Harness 启动按钮、最小化状态、HUD 标题和 Obsidian Ribbon/标题统一为 DeepSeek 小鲸鱼；排队、准备、提交和流式回答期间显示起伏与思考气泡。“回答完成”使用蓝色流动高光；系统开启“减少动态效果”时自动停用动画。
+
+可选的原生伴侣在 [`obsidian-companion/`](obsidian-companion/)；安装到目标 Vault 后，可直接在 Obsidian 中用相同快捷键问答。伴侣本身不直接修改编辑器；写入由 Harness Host 在确认时复核提案归属、目标文件与原内容哈希，不一致即拒绝。
 
 ## 安装
 
@@ -42,6 +57,16 @@ DeepSeek Harness 的 **Obsidian 研究工作台**：以对话为中心，同时�
 - 在 dsh.profile.bundles 数组添加 "@dsh-external/dsh-obsidian-workbench"
 - 建立 junction：ln -s /绝对路径/dsh-obsidian-workbench ~/.dsh/profiles/web/node_modules/@dsh-external/dsh-obsidian-workbench
 
+### 安装 Obsidian 原生伴侣（可选）
+
+Harness host 先启动一次以生成配对令牌，然后执行：
+
+```bash
+bash scripts/install-obsidian-companion.sh "/绝对路径/你的Vault"
+```
+
+脚本只复制 `manifest.json`、`main.js`、`styles.css` 到该 Vault 的 `.obsidian/plugins/dsh-obsidian-hud/`，覆盖前会把旧副本备份到本项目 `backups/obsidian-companion/` 并校验三份文件的 SHA-256。随后在 Obsidian“设置 → 第三方插件”中启用 **DeepSeek Harness AI HUD**。默认连接生产地址 `http://127.0.0.1:3080`；隔离测试可在插件设置中改为 `3180`。
+
 ## 启动
 
 dsh web 启动后访问 http://127.0.0.1:3080
@@ -59,7 +84,11 @@ dsh web 启动后访问 http://127.0.0.1:3080
 ## 测试
 
 - typecheck：tsc --noEmit
-- 单元测试：`node --test --test-timeout=30000 test/*.test.mjs`（120 项；默认 118 pass、2 个浏览器 E2E skip，浏览器门禁按环境变量单独运行）
+- v1.2 Alpha 2：新增 HUD 状态模型、命令面板/Slash、拖放/缩放/固定、快速捕获、引用回跳、请求绑定 Diff 与 Obsidian 选区菜单测试。
+- v1.2 Alpha 4：移除双端 HUD 自有 `⌘K` 面板与遮罩层，新增静态契约，确保构建物不再包含该阻塞界面。
+- v1.2 Alpha 5：回答区不再引用 Harness 中缺失的 `--dsw-alias-bg-layer-0` 并回退到深色常量；双端改为直接跟随当前主题主面板色。
+- v1.2 Alpha 6：双端星星图标替换为 DeepSeek 小鲸鱼；新增思考动画和蓝色“回答完成”加载状态，并为图标、状态条件和 reduced-motion 增加回归契约。
+- 真实冷会话：HUD → composer 两阶段提交 → `opencode-go/MiMo V2.5` → 流式/最终回答回 HUD；回答精确包含 `OBSIDIAN_LIVE_CONTEXT_SENTINEL_847291`，`session.history` 的 request header 含对应 Obsidian 上下文，fixture SHA-256 前后不变。
 - 构建：bash scripts/build.sh（host tsc + client tsdown）
 
 ## 卸载与回滚
@@ -80,9 +109,12 @@ dsh web 启动后访问 http://127.0.0.1:3080
 - heading anchor 为近似 Obsidian 算法（行号引用不受影响，始终精确）；
 - 反链匹配覆盖相对路径/文件名/后缀匹配；对 ./ 相对链接与重名笔记的歧义消解为已知限制；
 - 大 Vault 首次索引耗时取决于文件数（后续增量）；文件监听使用 fs.watch + 60s 轮询兜底；
+- 原生 HUD 是桌面伴侣（`isDesktopOnly=true`）；实时问答需要 Harness 网页保持打开且至少有一个会话。快速捕获预览在本机直接生成，不依赖模型会话。
+- Obsidian 自动同步只传送到本机 HTTP 回环地址；伴侣会主动拒绝远程主机、HTTPS、用户信息、额外路径、查询或片段，避免误把配对令牌带出本机。
+- 伴侣只读取当前用户主目录内名为 `bridge-token` 的普通文件，并强制校验当前用户所有权、非符号链接和 `0600` 权限。
 - 写入仅支持新建/追加/局部替换，删除功能留待后续阶段；
 - 向量检索/OCR/PDF 锚点、法律/学术工作区为后续阶段模块。
 
 ## 后续迭代
 
-阶段 2：搜索精修、token 预算可视化、引用跳转增强；阶段 3：frontmatter/tags/wikilink/backlinks 语义面板、最近笔记；阶段 4：写入全量（diff 审批流、备份策略、删除确认）；阶段 5+：Legal Matter Workspace / Authority Table / Evidence Matrix / Academic Research Workspace / OCR-PDF Anchor（独立服务或可组合视图）。
+后续 Notion 式方向：块级拖拽/重排、引用预览浮层、数据库属性视图、会话与笔记双向链接和多提案批量审阅；研究方向继续保留 Legal Matter Workspace / Authority Table / Evidence Matrix / Academic Research Workspace / OCR-PDF Anchor（独立服务或可组合视图）。

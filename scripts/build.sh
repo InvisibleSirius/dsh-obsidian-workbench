@@ -12,7 +12,7 @@ cd "$ROOT"
 DSH_GLOBAL="${DSH_GLOBAL:-}"
 if [ -z "$DSH_GLOBAL" ]; then
   for candidate in \
-    "/Users/test/.npm-global/lib/node_modules/@deepseek-ai/dsh" \
+    "$HOME/.npm-global/lib/node_modules/@deepseek-ai/dsh" \
     "$HOME/.npm-global/lib/node_modules/@deepseek-ai/dsh" \
     "$(npm root -g 2>/dev/null)/@deepseek-ai/dsh"; do
     if [ -d "$candidate/node_modules/@deepseek-ai" ]; then DSH_GLOBAL="$candidate"; break; fi
@@ -75,4 +75,5 @@ fi
 
 echo "=== Building client bundle ==="
 ./node_modules/.bin/tsdown
+node --check obsidian-companion/main.js
 echo "=== Build complete ==="

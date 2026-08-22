@@ -9,7 +9,7 @@
  */
 import { visit } from 'unist-util-visit'
 import { parseLinkTarget } from './sanitize.js'
-import type { Root, Text, Link } from 'mdast'
+import type { Root, Text, Link, Parents } from 'mdast'
 
 const WIKILINK_RE = /\[\[([^\[\]\n]+)\]\]/g
 // 标签：行首/空白/中文标点后的 `#标签`。标签字符排除分隔符（空白、#、中英文标点、
@@ -86,7 +86,7 @@ export function rewriteTextNode(node: Text): Text[] {
 
 export function remarkObsidianWikilink() {
   return (tree: Root) => {
-    visit(tree, 'text', (node: Text, index, parent) => {
+    visit(tree, 'text', (node: Text, index: number | undefined, parent: Parents | undefined) => {
       if (!parent || index == null) return
       const replaced = rewriteTextNode(node)
       if (replaced.length === 1 && replaced[0] === node) return

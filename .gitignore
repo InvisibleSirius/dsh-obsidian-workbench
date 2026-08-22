@@ -1,8 +1,11 @@
 node_modules/
 lib/
 *.tgz
+*.tar.gz
+*.zip
 fixtures/vault/*.md
 fixtures/vault-editor/*.dshbak-*
+fixtures/*/.obsidian/
 .DS_Store
 
 # 会话工具产物与生产备份不入 git
@@ -11,3 +14,5 @@ backups/
 
 recovery/
 .chrome-v2-profile/
+artifacts/
+PROJECT_STATE_ALPHA*.md

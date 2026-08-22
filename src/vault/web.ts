@@ -4,17 +4,21 @@
  */
 import type { VaultService } from './service.js'
 import type { AiRequestEnvelope, ContextBus } from './context-bus.js'
+import type { HudBridgeContext, HudBridgeRequestView, HudBridgeService } from './hud-bridge.js'
 import { devInjectionEnabled } from './dev-inject.js'
 import { PLUGIN_VERSION } from '../version.js'
 import { normalizeRelPath, PathError } from './paths.js'
 import { mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { homedir } from 'node:os'
 
 interface WebScope {
   webServer: {
     register(route: { kind: 'exact' | 'prefix'; path: string; handler(req: unknown, res: unknown): void | Promise<void> }): () => void
+  }
+  agents?: {
+    get(id: string): { session?: { events?: Array<{ seq?: number }> } } | undefined
   }
   effect(fn: () => () => void): void
 }
@@ -65,7 +69,7 @@ function readBody(req: Req, maxBytes: number): Promise<string> {
   })
 }
 
-export function registerWebRoutes(scope: WebScope, service: VaultService, bus: ContextBus): void {
+export function registerWebRoutes(scope: WebScope, service: VaultService, bus: ContextBus, bridge?: HudBridgeService): void {
   const route = (path: string, handler: (req: Req, res: Res, query: URLSearchParams) => void | Promise<void>): void => {
     scope.effect(() => scope.webServer.register({
       kind: 'prefix',
@@ -84,6 +88,337 @@ export function registerWebRoutes(scope: WebScope, service: VaultService, bus: C
     const vault = vaultId ? service.vaultById(vaultId) : null
     return vault ?? service.activeVault()
   }
+
+  const bridgeAuthorized = (req: Req): boolean => {
+    if (!bridge) return false
+    const header = req.headers?.authorization ?? req.headers?.Authorization
+    return bridge.authenticate(header)
+  }
+
+  const bridgeUnavailable = (res: Res): void => {
+    sendJson(res, 503, { ok: false, code: 'bridge_unavailable', message: 'HUD 桥接服务未启用。' })
+  }
+
+  const bridgeVaultFor = (context: HudBridgeContext | null): ReturnType<VaultService['vaultById']> => {
+    const cfg = service.config()
+    if (!context) return service.activeVault()
+    return (context.vaultId ? service.vaultById(context.vaultId) : null)
+      ?? cfg.vaults.find((candidate) => candidate.name === context.vaultName)
+      ?? cfg.vaults.find((candidate) => basename(candidate.root) === context.vaultName)
+      ?? null
+  }
+
+  const bridgePayload = (request: HudBridgeRequestView): { ok: true; request: HudBridgeRequestView; proposal: ReturnType<VaultService['findProposalByRequest']> } => ({
+    ok: true,
+    request,
+    proposal: service.findProposalByRequest(request.id, request.sessionId),
+  })
+
+  const completeCapturePreview = (request: HudBridgeRequestView): ReturnType<typeof bridgePayload> | { ok: false; code: string; message: string } => {
+    if (!bridge) return { ok: false, code: 'bridge_unavailable', message: 'HUD 桥接服务未启用。' }
+    const vault = bridgeVaultFor(request.context)
+    if (!vault || !vault.confirmed) {
+      bridge.markError(request.id, '快速捕获目标不属于 Harness 已授权的 Vault。')
+      return { ok: false, code: 'vault_not_authorized', message: '快速捕获需要当前或活动的已授权 Vault。' }
+    }
+    const source = request.context
+      ? `\n\n> 来源：[vault:${vault.name}/${request.context.path}:L${request.context.startLine}${request.context.endLine > request.context.startLine ? '-L' + request.context.endLine : ''}]`
+      : ''
+    const stamp = new Date().toISOString().replace('T', ' ').slice(0, 16)
+    const content = `## ${stamp}\n\n${request.question}${source}\n`
+    const sessionId = `hud-${request.origin}-${request.context?.deviceId || 'local'}`
+    const created = service.createCaptureProposal({
+      sessionId,
+      requestId: request.id,
+      vaultId: vault.id,
+      path: request.capturePath || 'Inbox/AI 快速捕获.md',
+      content,
+    })
+    if (!created.ok) {
+      bridge.markError(request.id, created.message)
+      return created
+    }
+    const completed = bridge.markComplete(request.id, '快速捕获 Diff 已生成；确认后才会写入。', sessionId)
+    return completed ? bridgePayload(completed) : { ok: false, code: 'capture_state', message: '无法完成快速捕获预览。' }
+  }
+
+  const handleBridgeProposal = async (req: Req, res: Res, origin: 'obsidian' | 'harness'): Promise<void> => {
+    if (!bridge) return bridgeUnavailable(res)
+    if (req.method !== 'POST') return sendJson(res, 405, { ok: false, code: 'method', message: '仅支持 POST' })
+    try {
+      const body = JSON.parse(await readBody(req, 32 * 1024)) as { request_id?: unknown; proposal_id?: unknown; action?: unknown }
+      const requestId = typeof body.request_id === 'string' ? body.request_id : ''
+      const proposalId = typeof body.proposal_id === 'string' ? body.proposal_id : ''
+      const request = bridge.request(requestId)
+      if (!request || request.origin !== origin) {
+        return sendJson(res, 404, { ok: false, code: 'not_found', message: 'HUD 请求不存在、已过期或来源不匹配。' })
+      }
+      const proposal = service.findProposalByRequest(request.id, request.sessionId)
+      if (!proposal || proposal.proposalId !== proposalId) {
+        return sendJson(res, 409, { ok: false, code: 'proposal_mismatch', message: 'Diff 建议与当前 HUD 请求不匹配。' })
+      }
+      const owner = { requestId: request.id, ...(request.sessionId ? { sessionId: request.sessionId } : {}) }
+      if (body.action === 'accept') {
+        const result = await service.acceptProposal(proposalId, owner)
+        return sendJson(res, result.ok ? 200 : 409, result)
+      }
+      if (body.action === 'reject') {
+        const result = service.rejectProposal(proposalId, owner)
+        return sendJson(res, result.ok ? 200 : 409, result)
+      }
+      return sendJson(res, 400, { ok: false, code: 'invalid_action', message: '仅支持 accept/reject。' })
+    } catch (error) {
+      return sendJson(res, 400, { ok: false, code: 'bad_request', message: String((error as Error)?.message ?? error) })
+    }
+  }
+
+  // HUD bridge internal status (same-origin Harness client only; never returns the token value).
+  route('/obsidian-workbench/bridge/status', (_req, res) => {
+    if (!bridge) return bridgeUnavailable(res)
+    const context = bridge.latestContext(true)
+    const client = bridge.clientStatus()
+    sendJson(res, 200, {
+      ok: true,
+      tokenPath: bridge.tokenPath,
+      context: context.context,
+      contextFresh: context.fresh,
+      client: client.client,
+      clientFresh: client.fresh,
+      ...bridge.counts(),
+    })
+  })
+
+  // Authenticated Obsidian companion heartbeat/current-selection channel.
+  route('/obsidian-workbench/bridge/external-context', async (req, res) => {
+    if (!bridge) return bridgeUnavailable(res)
+    if (!bridgeAuthorized(req)) return sendJson(res, 401, { ok: false, code: 'unauthorized', message: 'HUD 配对令牌无效。' })
+    if (req.method !== 'POST') return sendJson(res, 405, { ok: false, code: 'method', message: '仅支持 POST' })
+    try {
+      const body = JSON.parse(await readBody(req, 96 * 1024))
+      const result = bridge.updateContext(body)
+      return sendJson(res, result.ok ? 200 : 400, result)
+    } catch (error) {
+      return sendJson(res, 400, { ok: false, code: 'bad_request', message: String((error as Error)?.message ?? error) })
+    }
+  })
+
+  // Authenticated question creation and result polling for the Obsidian HUD.
+  route('/obsidian-workbench/bridge/external-ask', async (req, res) => {
+    if (!bridge) return bridgeUnavailable(res)
+    if (!bridgeAuthorized(req)) return sendJson(res, 401, { ok: false, code: 'unauthorized', message: 'HUD 配对令牌无效。' })
+    if (req.method !== 'POST') return sendJson(res, 405, { ok: false, code: 'method', message: '仅支持 POST' })
+    try {
+      const body = JSON.parse(await readBody(req, 128 * 1024)) as { question?: unknown; context?: unknown; intent?: unknown; operation?: unknown; customInstruction?: unknown; capturePath?: unknown }
+      const result = bridge.createRequest(body, 'obsidian')
+      if (result.ok && result.request.intent === 'capture') {
+        const captured = completeCapturePreview(result.request)
+        return sendJson(res, captured.ok ? 200 : 400, captured)
+      }
+      return sendJson(res, result.ok ? 200 : 400, result)
+    } catch (error) {
+      return sendJson(res, 400, { ok: false, code: 'bad_request', message: String((error as Error)?.message ?? error) })
+    }
+  })
+
+  route('/obsidian-workbench/bridge/external-result', (req, res, query) => {
+    if (!bridge) return bridgeUnavailable(res)
+    if (!bridgeAuthorized(req)) return sendJson(res, 401, { ok: false, code: 'unauthorized', message: 'HUD 配对令牌无效。' })
+    const request = bridge.request(query.get('id') ?? '')
+    if (request && request.origin !== 'obsidian') return sendJson(res, 403, { ok: false, code: 'origin_mismatch', message: '请求不属于 Obsidian HUD。' })
+    return sendJson(res, request ? 200 : 404, request ? bridgePayload(request) : { ok: false, code: 'not_found', message: 'HUD 请求不存在或已过期。' })
+  })
+
+  // Authenticated one-shot response to the exact approval currently owned by
+  // this Obsidian HUD request. The bridge rejects stale IDs, cross-request
+  // answers and repeated clicks before they reach the approval waterfall.
+  route('/obsidian-workbench/bridge/external-approval', async (req, res) => {
+    if (!bridge) return bridgeUnavailable(res)
+    if (!bridgeAuthorized(req)) return sendJson(res, 401, { ok: false, code: 'unauthorized', message: 'HUD 配对令牌无效。' })
+    if (req.method !== 'POST') return sendJson(res, 405, { ok: false, code: 'method', message: '仅支持 POST' })
+    try {
+      const body = JSON.parse(await readBody(req, 32 * 1024)) as { request_id?: unknown; approval_id?: unknown; action?: unknown }
+      const requestId = typeof body.request_id === 'string' ? body.request_id : ''
+      const approvalId = typeof body.approval_id === 'string' ? body.approval_id : ''
+      const outcome = body.action === 'allow_once' ? 'allowed-once' : body.action === 'reject' ? 'rejected' : null
+      if (!outcome) return sendJson(res, 400, { ok: false, code: 'invalid_action', message: '仅支持 allow_once/reject。' })
+      const result = bridge.resolveApproval({ requestId, approvalId, outcome })
+      const status = result.ok ? 200 : result.code === 'not_found' ? 404 : 409
+      return sendJson(res, status, result)
+    } catch (error) {
+      return sendJson(res, 400, { ok: false, code: 'bad_request', message: String((error as Error)?.message ?? error) })
+    }
+  })
+
+  // Same-origin Harness HUD creates a request through the same broker, so both
+  // surfaces receive identical streaming/final status semantics.
+  route('/obsidian-workbench/bridge/local-ask', async (req, res) => {
+    if (!bridge) return bridgeUnavailable(res)
+    if (req.method !== 'POST') return sendJson(res, 405, { ok: false, code: 'method', message: '仅支持 POST' })
+    try {
+      const body = JSON.parse(await readBody(req, 128 * 1024)) as { question?: unknown; context?: unknown; intent?: unknown; operation?: unknown; customInstruction?: unknown; capturePath?: unknown }
+      const result = bridge.createRequest(body, 'harness')
+      if (result.ok && result.request.intent === 'capture') {
+        const captured = completeCapturePreview(result.request)
+        return sendJson(res, captured.ok ? 200 : 400, captured)
+      }
+      return sendJson(res, result.ok ? 200 : 400, result)
+    } catch (error) {
+      return sendJson(res, 400, { ok: false, code: 'bad_request', message: String((error as Error)?.message ?? error) })
+    }
+  })
+
+  route('/obsidian-workbench/bridge/local-result', (_req, res, query) => {
+    if (!bridge) return bridgeUnavailable(res)
+    const request = bridge.request(query.get('id') ?? '')
+    if (request && request.origin !== 'harness') return sendJson(res, 403, { ok: false, code: 'origin_mismatch', message: '请求不属于 Harness HUD。' })
+    return sendJson(res, request ? 200 : 404, request ? bridgePayload(request) : { ok: false, code: 'not_found', message: 'HUD 请求不存在或已过期。' })
+  })
+
+  route('/obsidian-workbench/bridge/external-proposal', async (req, res) => {
+    if (!bridge) return bridgeUnavailable(res)
+    if (!bridgeAuthorized(req)) return sendJson(res, 401, { ok: false, code: 'unauthorized', message: 'HUD 配对令牌无效。' })
+    return handleBridgeProposal(req, res, 'obsidian')
+  })
+
+  route('/obsidian-workbench/bridge/local-proposal', async (req, res) => {
+    return handleBridgeProposal(req, res, 'harness')
+  })
+
+  route('/obsidian-workbench/bridge/pending', (_req, res) => {
+    if (!bridge) return bridgeUnavailable(res)
+    return sendJson(res, 200, { ok: true, request: bridge.nextPending() })
+  })
+
+  route('/obsidian-workbench/bridge/client', async (req, res) => {
+    if (!bridge) return bridgeUnavailable(res)
+    if (req.method !== 'POST') return sendJson(res, 405, { ok: false, code: 'method', message: '仅支持 POST' })
+    try {
+      const body = JSON.parse(await readBody(req, 16 * 1024)) as { session_id?: unknown; running?: unknown; draft_busy?: unknown }
+      const client = bridge.touchClient({ sessionId: body.session_id, running: body.running, draftBusy: body.draft_busy })
+      return sendJson(res, client ? 200 : 400, client ? { ok: true, client } : { ok: false, code: 'no_session', message: '缺少活动会话。' })
+    } catch (error) {
+      return sendJson(res, 400, { ok: false, code: 'bad_request', message: String((error as Error)?.message ?? error) })
+    }
+  })
+
+  // Claim is called only by the active session-scope InputButton. It resolves
+  // the note through an already-authorized Vault before placing context on the
+  // session ContextBus; an arbitrary companion path never becomes authority.
+  route('/obsidian-workbench/bridge/claim', async (req, res) => {
+    if (!bridge) return bridgeUnavailable(res)
+    if (req.method !== 'POST') return sendJson(res, 405, { ok: false, code: 'method', message: '仅支持 POST' })
+    let requestId = ''
+    try {
+      const body = JSON.parse(await readBody(req, 32 * 1024)) as { request_id?: unknown; session_id?: unknown }
+      requestId = typeof body.request_id === 'string' ? body.request_id : ''
+      const sessionId = typeof body.session_id === 'string' ? body.session_id : ''
+      const agent = sessionId ? scope.agents?.get(sessionId) : undefined
+      const events = agent?.session?.events
+      const tail = events && events.length ? events[events.length - 1] : undefined
+      const baselineSeq = typeof tail?.seq === 'number' ? tail.seq : -1
+      const reserved = bridge.reserve(requestId, sessionId, baselineSeq)
+      if (!reserved) return sendJson(res, 409, { ok: false, code: 'not_queued', message: 'HUD 请求已被其他会话领取或不存在。' })
+      if (reserved.intent === 'capture') {
+        bridge.markError(requestId, '快速捕获不应进入模型会话。')
+        return sendJson(res, 409, { ok: false, code: 'invalid_intent_state', message: '快速捕获请求状态异常。' })
+      }
+
+      let addedEntries = 0
+      let contextLabel = ''
+      const context = reserved.context
+      if (context) {
+        const vault = bridgeVaultFor(context)
+        if (!vault || !vault.confirmed) {
+          bridge.markError(requestId, 'Obsidian 当前笔记不属于 Harness 已授权的 Vault。')
+          return sendJson(res, 400, { ok: false, code: 'vault_not_authorized', message: '当前笔记的 Vault 尚未在工作台授权。' })
+        }
+        const item = context.selectionText.trim()
+          ? { path: context.path, selectionText: context.selectionText, startLine: context.startLine }
+          : { path: context.path }
+        const built = await service.buildContextEntries(vault.id, [item], service.config().maxContextChars)
+        if (!built.ok) {
+          bridge.markError(requestId, built.message ?? '无法建立当前笔记上下文。')
+          return sendJson(res, 400, built)
+        }
+        if (reserved.intent === 'edit') {
+          if (!context.selectionText.trim() || !reserved.operation) {
+            bridge.markError(requestId, 'AI 编辑缺少有效选区或操作。')
+            return sendJson(res, 400, { ok: false, code: 'invalid_edit_context', message: 'AI 编辑需要有效选区和受支持的操作。' })
+          }
+          const raw = await service.readNoteRaw(vault.id, context.path)
+          if (!raw.ok) {
+            bridge.markError(requestId, raw.message)
+            return sendJson(res, 400, raw)
+          }
+          for (const entry of built.entries) bus.add(sessionId, { ...entry, hidden: true, requestId })
+          const action: AiRequestEnvelope = {
+            requestId,
+            visibleText: reserved.question,
+            operation: reserved.operation,
+            vaultId: vault.id,
+            path: raw.relPath,
+            selectionText: context.selectionText,
+            startLine: context.startLine,
+            expectedHash: raw.contentHash,
+            ...(reserved.customInstruction ? { customInstruction: reserved.customInstruction } : {}),
+            hiddenInstructions: '只为这次 HUD 选区创建待审查的修改建议。仅调用 obsidian_propose_edit；不要调用 obsidian_save_note、obsidian_write 或任何直接写盘工具。request_id 必须等于 request_json.requestId；使用 request_json 中的 vaultId、path、selectionText 与 expectedHash；old_text 必须逐字等于 selectionText，reason 使用 operation，改写结果放入 new_text。创建建议后停止，不要声称文件已经修改。',
+            createdAt: Date.now(),
+          }
+          bus.setAiAction(sessionId, action)
+        } else {
+          for (const entry of built.entries) bus.add(sessionId, entry)
+        }
+        addedEntries = built.entries.length
+        contextLabel = context.selectionText.trim() ? context.path + '（选区）' : context.path
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        requestId,
+        question: reserved.question,
+        contextLabel,
+        addedEntries,
+      })
+    } catch (error) {
+      if (requestId) bridge.markError(requestId, String((error as Error)?.message ?? error))
+      return sendJson(res, 400, { ok: false, code: 'bad_request', message: String((error as Error)?.message ?? error) })
+    }
+  })
+
+  // The input state machine publishes setDraft on its next render.  The
+  // session-scope client acknowledges that exact visible draft here before it
+  // calls submit(), so the HUD never reports "sent" while the composer still
+  // merely contains an unsent question.
+  route('/obsidian-workbench/bridge/submitted', async (req, res) => {
+    if (!bridge) return bridgeUnavailable(res)
+    if (req.method !== 'POST') return sendJson(res, 405, { ok: false, code: 'method', message: '仅支持 POST' })
+    try {
+      const body = JSON.parse(await readBody(req, 16 * 1024)) as { request_id?: unknown; session_id?: unknown }
+      const requestId = typeof body.request_id === 'string' ? body.request_id : ''
+      const sessionId = typeof body.session_id === 'string' ? body.session_id : ''
+      const current = bridge.request(requestId)
+      if (!current || current.sessionId !== sessionId) {
+        return sendJson(res, 409, { ok: false, code: 'session_mismatch', message: 'HUD 请求与活动会话不匹配。' })
+      }
+      const request = bridge.markSubmitted(requestId)
+      return sendJson(res, request ? 200 : 409, request
+        ? { ok: true, request }
+        : { ok: false, code: 'not_preparing', message: 'HUD 请求未处于待提交状态。' })
+    } catch (error) {
+      return sendJson(res, 400, { ok: false, code: 'bad_request', message: String((error as Error)?.message ?? error) })
+    }
+  })
+
+  route('/obsidian-workbench/bridge/cancel', async (req, res) => {
+    if (!bridge) return bridgeUnavailable(res)
+    if (req.method !== 'POST') return sendJson(res, 405, { ok: false, code: 'method', message: '仅支持 POST' })
+    try {
+      const body = JSON.parse(await readBody(req, 16 * 1024)) as { request_id?: unknown }
+      const request = bridge.cancel(typeof body.request_id === 'string' ? body.request_id : '')
+      return sendJson(res, request ? 200 : 404, request ? { ok: true, request } : { ok: false, code: 'not_found', message: '请求不存在或已经结束。' })
+    } catch (error) {
+      return sendJson(res, 400, { ok: false, code: 'bad_request', message: String((error as Error)?.message ?? error) })
+    }
+  })
 
   route('/obsidian-workbench/health', (_req, res) => {
     sendJson(res, 200, { ok: true, service: 'dsh-obsidian-workbench', version: PLUGIN_VERSION, pid: process.pid })
@@ -246,6 +581,7 @@ export function registerWebRoutes(scope: WebScope, service: VaultService, bus: C
   // Phase 3：AI 修改建议（只建建议，接受才写盘）
   route('/obsidian-workbench/proposals', async (req, res, query) => {
     const session = query.get('session') ?? ''
+    if (!session) return sendJson(res, 400, { ok: false, code: 'no_session', message: '缺少 proposal 所属会话。' })
     if (req.method === 'GET') {
       const path = query.get('path') ?? undefined
       const vaultId = query.get('vault') ?? undefined
@@ -255,11 +591,11 @@ export function registerWebRoutes(scope: WebScope, service: VaultService, bus: C
       try {
         const body = JSON.parse(await readBody(req, 64 * 1024)) as { action?: string; proposal_id?: string }
         if (body.action === 'accept') {
-          const result = await service.acceptProposal(body.proposal_id ?? '')
+          const result = await service.acceptProposal(body.proposal_id ?? '', { sessionId: session })
           return sendJson(res, result.ok ? 200 : 409, result)
         }
         if (body.action === 'reject') {
-          const result = service.rejectProposal(body.proposal_id ?? '')
+          const result = service.rejectProposal(body.proposal_id ?? '', { sessionId: session })
           return sendJson(res, result.ok ? 200 : 400, result)
         }
         return sendJson(res, 400, { ok: false, code: 'invalid_action', message: '未知 action' })
@@ -520,7 +856,7 @@ export function registerWebRoutes(scope: WebScope, service: VaultService, bus: C
             customInstruction,
             selectionStart,
             selectionEnd,
-            hiddenInstructions: '只为这次用户选区创建待审查的修改建议。仅调用 obsidian_propose_edit；不要调用 obsidian_save_note、obsidian_write 或任何直接写盘工具。使用 request_json 中的 vaultId、path、selectionText 与 expectedHash；old_text 必须逐字等于 selectionText，reason 使用 operation，改写结果放入 new_text。创建建议后停止，不要声称文件已经修改。',
+            hiddenInstructions: '只为这次用户选区创建待审查的修改建议。仅调用 obsidian_propose_edit；不要调用 obsidian_save_note、obsidian_write 或任何直接写盘工具。使用 request_json 中的 requestId、vaultId、path、selectionText 与 expectedHash；request_id 必须等于 requestId，old_text 必须逐字等于 selectionText，reason 使用 operation，改写结果放入 new_text。创建建议后停止，不要声称文件已经修改。',
             createdAt: Date.now(),
           }
           bus.setAiAction(session, action)

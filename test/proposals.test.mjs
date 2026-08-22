@@ -4,7 +4,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { VaultService } from '../lib/vault/service.js'
@@ -240,6 +240,82 @@ test('undoState/undoLastAiEdit: 按 session 隔离（一次撤销语义）', asy
       const other = await service.undoLastAiEdit('sB')
       assert.equal(other.ok, false)
       assert.equal(other.code, 'not_found')
+    } finally {
+      service.dispose()
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('proposal ownership binds accept/reject to session and bridge request', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'obw-owner-'))
+  try {
+    writeFileSync(join(root, 'n.md'), '原文\n')
+    const service = makeService(root)
+    try {
+      const created = service.createProposal({
+        sessionId: 'owner-session', requestId: 'hud-owner', vaultId: 'v1', path: 'n.md',
+        oldText: '原文', newText: '新文', reason: '改写', expectedHash: sha256('原文\n'),
+      })
+      assert.equal(created.ok, true)
+      const duplicate = service.createProposal({
+        sessionId: 'owner-session', requestId: 'hud-owner', vaultId: 'v1', path: 'n.md',
+        oldText: '原文', newText: '另一版', reason: '改写', expectedHash: sha256('原文\n'),
+      })
+      assert.equal(duplicate.ok, false)
+      assert.equal(duplicate.code, 'duplicate_request')
+      assert.equal((await service.acceptProposal(created.proposal.proposalId, { sessionId: 'other-session' })).code, 'unauthorized')
+      assert.equal(service.rejectProposal(created.proposal.proposalId, { requestId: 'other-request' }).code, 'unauthorized')
+      assert.equal(readFileSync(join(root, 'n.md'), 'utf8'), '原文\n')
+      const accepted = await service.acceptProposal(created.proposal.proposalId, { sessionId: 'owner-session', requestId: 'hud-owner' })
+      assert.equal(accepted.ok, true)
+      assert.equal(readFileSync(join(root, 'n.md'), 'utf8'), '新文\n')
+    } finally {
+      service.dispose()
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('quick capture previews create/append and writes only after matching confirmation', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'obw-capture-'))
+  try {
+    const service = makeService(root)
+    try {
+      const first = service.createCaptureProposal({
+        sessionId: 'hud-obsidian', requestId: 'capture-1', vaultId: 'v1',
+        path: 'Inbox/AI 快速捕获.md', content: '## 第一条\n',
+      })
+      assert.equal(first.ok, true)
+      assert.equal(first.proposal.mode, 'create')
+      assert.equal(existsSync(join(root, 'Inbox', 'AI 快速捕获.md')), false, '预览阶段不得创建文件')
+      assert.equal((await service.acceptProposal(first.proposal.proposalId, { requestId: 'wrong' })).code, 'unauthorized')
+      assert.equal(existsSync(join(root, 'Inbox', 'AI 快速捕获.md')), false)
+      assert.equal((await service.acceptProposal(first.proposal.proposalId, { sessionId: 'hud-obsidian', requestId: 'capture-1' })).ok, true)
+      assert.equal(readFileSync(join(root, 'Inbox', 'AI 快速捕获.md'), 'utf8'), '## 第一条\n')
+
+      const second = service.createCaptureProposal({
+        sessionId: 'hud-obsidian', requestId: 'capture-2', vaultId: 'v1',
+        path: 'Inbox/AI 快速捕获.md', content: '## 第二条\n',
+      })
+      assert.equal(second.ok, true)
+      assert.equal(second.proposal.mode, 'append')
+      assert.equal(readFileSync(join(root, 'Inbox', 'AI 快速捕获.md'), 'utf8'), '## 第一条\n', '追加预览不得先写盘')
+      assert.equal((await service.acceptProposal(second.proposal.proposalId, { sessionId: 'hud-obsidian', requestId: 'capture-2' })).ok, true)
+      assert.equal(readFileSync(join(root, 'Inbox', 'AI 快速捕获.md'), 'utf8'), '## 第一条\n\n## 第二条\n')
+
+      const conflict = service.createCaptureProposal({
+        sessionId: 'hud-obsidian', requestId: 'capture-3', vaultId: 'v1',
+        path: 'Inbox/AI 快速捕获.md', content: '## 第三条\n',
+      })
+      assert.equal(conflict.ok, true)
+      writeFileSync(join(root, 'Inbox', 'AI 快速捕获.md'), '外部修改\n')
+      const refused = await service.acceptProposal(conflict.proposal.proposalId, { sessionId: 'hud-obsidian', requestId: 'capture-3' })
+      assert.equal(refused.ok, false)
+      assert.equal(refused.code, 'conflict')
+      assert.equal(readFileSync(join(root, 'Inbox', 'AI 快速捕获.md'), 'utf8'), '外部修改\n')
     } finally {
       service.dispose()
     }

@@ -17,6 +17,7 @@ const walk = (dir) => {
   }
 }
 walk(join(ROOT, 'lib'))
+files.push(join(ROOT, 'obsidian-companion', 'main.js'))
 let failed = 0
 for (const f of files) {
   try {

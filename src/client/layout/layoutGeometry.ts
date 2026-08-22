@@ -21,6 +21,7 @@ export type DockLayout = {
   state: 'closed' | 'docked' | 'focus'
   mobileDocument: boolean
   leftPanelVisible: boolean
+  leftPanelOverlay: boolean
 }
 
 export const BREAKPOINT_NARROW = 1120
@@ -46,7 +47,9 @@ export function resolveDockLayout(input: DockLayoutInput): DockLayout {
   const narrow = viewportWidth < BREAKPOINT_NARROW
   const medium = !narrow && viewportWidth < BREAKPOINT_WIDE
   const chatMinWidth = medium ? CHAT_MIN_MEDIUM : CHAT_MIN_WIDE
-  const leftPanelVisible = input.leftOpen && !medium
+  // 中等宽度下左导航改为临时覆盖层，不占用对话轨道；仍允许用户主动打开。
+  const leftPanelVisible = input.leftOpen
+  const leftPanelOverlay = input.leftOpen && medium
   const leftInset = medium
     ? 0
     : Math.max(shellSidebarWidth, leftPanelVisible ? clamp(input.leftWidth, 280, 300) : 0)
@@ -72,6 +75,7 @@ export function resolveDockLayout(input: DockLayoutInput): DockLayout {
     state,
     mobileDocument,
     leftPanelVisible,
+    leftPanelOverlay,
   }
 }
 

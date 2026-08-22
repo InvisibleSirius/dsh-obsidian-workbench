@@ -51,6 +51,7 @@ export function visibleAiIntent(operation: string, selection: string, customInst
 
 /** Build technical instructions that never enter the visible composer. */
 export function hiddenAiInstructions(input: {
+  requestId: string
   operation: string
   vaultId: string
   path: string
@@ -62,6 +63,7 @@ export function hiddenAiInstructions(input: {
   return [
     '这是一个结构化 Obsidian 修改请求的隐藏上下文。',
     '用户已经明确选择了操作；只调用 obsidian_propose_edit 创建建议，绝不直接写盘。',
+    'request_id=' + input.requestId,
     'reason=' + input.operation,
     'vault_id=' + input.vaultId,
     'path=' + input.path,
@@ -87,8 +89,9 @@ export function createAiRequestEnvelope(input: {
   selectionStart?: number
   selectionEnd?: number
 }): AiRequestEnvelope {
+  const id = requestId()
   return {
-    requestId: requestId(),
+    requestId: id,
     visibleText: visibleAiIntent(input.operation, input.selection, input.customInstruction),
     operation: input.operation,
     vaultId: input.vaultId,
@@ -96,7 +99,7 @@ export function createAiRequestEnvelope(input: {
     selection: input.selection,
     line: input.line,
     expectedHash: input.expectedHash,
-    hiddenInstructions: hiddenAiInstructions(input),
+    hiddenInstructions: hiddenAiInstructions({ ...input, requestId: id }),
     ...(input.customInstruction ? { customInstruction: input.customInstruction } : {}),
     ...(input.selectionStart === undefined ? {} : { selectionStart: input.selectionStart }),
     ...(input.selectionEnd === undefined ? {} : { selectionEnd: input.selectionEnd }),

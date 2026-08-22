@@ -8,6 +8,7 @@ export interface VaultSummary {
   confirmed: boolean
   allowWrite: boolean
   active: boolean
+  indexing?: boolean
   stats: any
 }
 
@@ -124,6 +125,99 @@ export async function cancelAiAction(session: string, requestId: string): Promis
   })
 }
 
+export interface HudBridgeContextView {
+  deviceId: string
+  source: 'obsidian' | 'workbench'
+  vaultId?: string
+  vaultName: string
+  path: string
+  title: string
+  selectionText: string
+  startLine: number
+  endLine: number
+  updatedAt?: number
+}
+
+export type HudBridgeRequestStatus = 'queued' | 'preparing' | 'submitted' | 'streaming' | 'complete' | 'error' | 'cancelled'
+export type HudBridgeIntent = 'ask' | 'edit' | 'capture'
+export type HudEditOperation = '改写' | '精简' | '扩写' | '学术化' | '解释' | '提取要点' | '补充论证' | '检查逻辑' | '自定义'
+
+export interface HudBridgeRequestView {
+  id: string
+  origin: 'obsidian' | 'harness'
+  intent: HudBridgeIntent
+  status: HudBridgeRequestStatus
+  question: string
+  operation?: HudEditOperation
+  customInstruction?: string
+  capturePath?: string
+  context: HudBridgeContextView | null
+  createdAt: number
+  updatedAt: number
+  sessionId?: string
+  partialText: string
+  responseText: string
+  error?: string
+}
+
+export interface HudBridgeStatusView {
+  ok: boolean
+  tokenPath?: string
+  context?: HudBridgeContextView | null
+  contextFresh?: boolean
+  client?: { sessionId: string; running: boolean; draftBusy: boolean; updatedAt: number } | null
+  clientFresh?: boolean
+  queued?: number
+  active?: number
+}
+
+export function hudBridgeStatus(): Promise<HudBridgeStatusView> {
+  return apiGet('/obsidian-workbench/bridge/status')
+}
+
+export function createLocalHudRequest(input: {
+  question: string
+  context: HudBridgeContextView | null
+  intent?: HudBridgeIntent
+  operation?: HudEditOperation
+  customInstruction?: string
+  capturePath?: string
+}): Promise<any> {
+  return apiPost('/obsidian-workbench/bridge/local-ask', input)
+}
+
+export function createLocalHudAsk(question: string, context: HudBridgeContextView | null): Promise<any> {
+  return createLocalHudRequest({ question, context, intent: 'ask' })
+}
+
+export function localHudResult(requestId: string): Promise<any> {
+  return apiGet('/obsidian-workbench/bridge/local-result' + enc({ id: requestId }))
+}
+
+export function pendingHudRequest(): Promise<any> {
+  return apiGet('/obsidian-workbench/bridge/pending')
+}
+
+export function claimHudRequest(requestId: string, sessionId: string): Promise<any> {
+  return apiPost('/obsidian-workbench/bridge/claim', { request_id: requestId, session_id: sessionId })
+}
+
+export function markHudSubmitted(requestId: string, sessionId: string): Promise<any> {
+  return apiPost('/obsidian-workbench/bridge/submitted', { request_id: requestId, session_id: sessionId })
+}
+
+export function touchHudClient(sessionId: string, running: boolean, draftBusy: boolean): Promise<any> {
+  return apiPost('/obsidian-workbench/bridge/client', { session_id: sessionId, running, draft_busy: draftBusy })
+}
+
+export function cancelHudRequest(requestId: string): Promise<any> {
+  return apiPost('/obsidian-workbench/bridge/cancel', { request_id: requestId })
+}
+
+export function applyLocalHudProposal(requestId: string, proposalId: string, action: 'accept' | 'reject'): Promise<any> {
+  return apiPost('/obsidian-workbench/bridge/local-proposal', { request_id: requestId, proposal_id: proposalId, action })
+}
+
 export function noteUrl(vaultId: string, path: string, extra?: Record<string, string>): string {
   return '/obsidian-workbench/note' + enc({ vault: vaultId, path, ...(extra ?? {}) })
 }
@@ -160,8 +254,10 @@ export function oplogUrl(limit: number): string {
 export interface ProposalView {
   proposalId: string
   sessionId: string
+  requestId?: string
   vaultId: string
   path: string
+  mode: 'replace' | 'append' | 'create'
   selectionStart?: number
   selectionEnd?: number
   oldText: string

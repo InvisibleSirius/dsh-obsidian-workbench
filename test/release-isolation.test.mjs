@@ -68,6 +68,13 @@ test('dsh-paths.sh：DSH_HOME 设置时路径全部落在其下，未设置时�
     const defLines = withoutHome.stdout.trim().split('\n')
     assert.equal(defLines[0], join(homedir(), '.dsh'))
     assert.equal(defLines[1], join(homedir(), '.dsh', 'profiles', 'canary'))
+
+    const productionLog = spawnSync('bash', ['-c', script, 'bash', join(ROOT, 'scripts', 'dsh-paths.sh')], {
+      encoding: 'utf8',
+      env: { ...process.env, DSH_HOME: fakeHome, PROFILE: 'web' },
+    })
+    assert.equal(productionLog.status, 0, productionLog.stderr)
+    assert.equal(productionLog.stdout.trim().split('\n')[2], join(fakeHome, 'dsh-web.log'))
   } finally {
     rmSync(fakeHome, { recursive: true, force: true })
   }
@@ -79,7 +86,27 @@ test('静态断言：发布/回滚/辅助脚本无绕过 DSH_HOME 的 ~/.dsh 硬
     assert.ok(text.includes('source "$ROOT/scripts/dsh-paths.sh"'), f + ' 必须 source dsh-paths.sh')
     const badLines = text.split('\n').filter((l) => /\$HOME\/\.dsh|~\/.dsh/.test(l) && !l.trim().startsWith('#'))
     assert.deepEqual(badLines, [], f + ' 存在 ~/.dsh 硬编码: ' + badLines.join(' | '))
+    const unsafeUnicodeSuffix = text.split('\n').filter((l) => /\$[A-Z][A-Z0-9_]*(?=[^\x00-\x7F])/.test(l))
+    assert.deepEqual(
+      unsafeUnicodeSuffix,
+      [],
+      f + ' 存在未加花括号且紧邻非 ASCII 字符的变量，bash 可能吞入变量名: ' + unsafeUnicodeSuffix.join(' | '),
+    )
+    assert.match(text, /RESTART_MODE="\$\{RESTART_MODE:-launchctl\}"/, f + ' 生产默认重启必须由 LaunchAgent 接管')
   }
+  const release = readFileSync(join(ROOT, 'scripts/release-production.sh'), 'utf8')
+  assert.match(release, /PROFILE_LOG_OFFSET/, '发布脚本必须只检查本次启动新增日志')
+  assert.match(release, /ERR_MODULE_NOT_FOUND/, '发布日志门禁必须检查模块缺失')
+  assert.match(release, /EADDRINUSE/, '发布日志门禁必须检查端口冲突')
+  assert.match(
+    release,
+    /TARBALL_DIR=.*dirname.*TARBALL[\s\S]*TARBALL="\$TARBALL_DIR\/\$\(basename "\$TARBALL"\)"/,
+    '发布脚本必须在跨 cwd 安装前把 tarball 固定为绝对路径',
+  )
+  assert.ok(
+    release.indexOf('TARBALL_DIR=') < release.indexOf('dsh plugin --profile "$PROFILE" add "$TARBALL"'),
+    'tarball 路径规范化必须早于 dsh plugin add',
+  )
   const devProfile = readFileSync(join(ROOT, 'scripts', 'dev-profile.mjs'), 'utf8')
   const hardcoded = devProfile.split('\n').filter((l) =>
     l.includes("join(homedir(), '.dsh')") && !l.includes('process.env.DSH_HOME'))

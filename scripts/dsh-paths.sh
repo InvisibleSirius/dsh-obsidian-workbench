@@ -5,5 +5,12 @@
 # shellcheck shell=bash
 DSH_ROOT="${DSH_HOME:-$HOME/.dsh}"
 PROFILE_DIR="$DSH_ROOT/profiles/$PROFILE"
-PROFILE_LOG="$DSH_ROOT/$PROFILE.log"
+if [ -n "${DSH_PROFILE_LOG:-}" ]; then
+  PROFILE_LOG="$DSH_PROFILE_LOG"
+elif [ "$PROFILE" = "web" ]; then
+  # 生产 LaunchAgent 的固定日志名；不能误判为不存在的 web.log。
+  PROFILE_LOG="$DSH_ROOT/dsh-web.log"
+else
+  PROFILE_LOG="$DSH_ROOT/$PROFILE.log"
+fi
 RELEASE_LOG="${PROFILE_DIR}-release.log"

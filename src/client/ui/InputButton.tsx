@@ -7,17 +7,26 @@
  */
 import React, { useEffect } from 'react'
 import { useSyncExternalStore } from 'react'
-import { queueAiAction } from '../api.js'
+import { claimHudRequest, markHudSubmitted, pendingHudRequest, queueAiAction, touchHudClient } from '../api.js'
 import { getSnapshot, subscribe, toggleLeft, takeAskWithContext, takePendingAiAction, addContext, refreshContext, setActiveSessionId, setAiRequestPhase } from '../store.js'
 
 
 interface Props {
   sessionId?: string
-  inputActions?: { setDraft(text: string): void }
+  inputActions?: { setDraft(text: string): void; submit(): void }
+  useInput?: <T>(selector: (state: { draft?: string; phase?: string }) => T) => T
+  useSession?: <T>(selector: (state: { running?: boolean; removed?: boolean }) => T) => T
 }
 
 export function InputButton(props: Props): React.ReactElement {
   const snap = useSyncExternalStore(subscribe, getSnapshot)
+  const [hudSubmission, setHudSubmission] = React.useState<{ requestId: string; question: string } | null>(null)
+  const inputState = props.useInput
+    ? props.useInput((state) => ({ draft: state.draft ?? '', phase: state.phase ?? '' }))
+    : { draft: '', phase: '' }
+  const sessionState = props.useSession
+    ? props.useSession((state) => ({ running: state.running === true, removed: state.removed === true }))
+    : { running: false, removed: false }
 
   useEffect(() => {
     if (!props.sessionId) return
@@ -77,6 +86,71 @@ export function InputButton(props: Props): React.ReactElement {
     }, 250)
     return () => window.clearInterval(timer)
   }, [props.sessionId, props.inputActions, snap.selectionText, snap.state?.activeVaultId])
+
+  // HUD broker consumer. It never overwrites a user's existing draft and waits
+  // for an idle session before atomically claiming a queued HUD question.
+  useEffect(() => {
+    if (!props.sessionId || !props.inputActions) return
+    let stopped = false
+    let polling = false
+    const heartbeat = (): void => {
+      void touchHudClient(props.sessionId ?? '', sessionState.running, !!inputState.draft.trim()).catch(() => {})
+    }
+    const poll = async (): Promise<void> => {
+      if (stopped || polling || hudSubmission || sessionState.running || sessionState.removed || inputState.draft.trim()) return
+      if (snap.pendingAskWithContext || snap.pendingAiAction) return
+      polling = true
+      try {
+        const pending = await pendingHudRequest()
+        const requestId = pending?.request?.id
+        if (!requestId || stopped) return
+        const claimed = await claimHudRequest(requestId, props.sessionId ?? '')
+        if (!claimed?.ok || stopped) return
+        setActiveSessionId(props.sessionId ?? '')
+        await refreshContext(props.sessionId ?? '')
+        const question = String(claimed.question ?? '')
+        setHudSubmission({ requestId, question })
+        props.inputActions?.setDraft(question)
+      } catch {
+        /* the next polling tick retries queued requests */
+      } finally {
+        polling = false
+      }
+    }
+    heartbeat()
+    void poll()
+    const heartbeatTimer = window.setInterval(heartbeat, 2_000)
+    const pollTimer = window.setInterval(() => { void poll() }, 700)
+    return () => {
+      stopped = true
+      window.clearInterval(heartbeatTimer)
+      window.clearInterval(pollTimer)
+    }
+  }, [props.sessionId, props.inputActions, inputState.draft, sessionState.running, sessionState.removed, snap.pendingAskWithContext, snap.pendingAiAction, hudSubmission])
+
+  // setDraft is accepted by the input machine before React publishes the new
+  // InputState.  Submit only after the selector hook observes the exact HUD
+  // question; this is the same state that drives the visible composer.
+  useEffect(() => {
+    if (!hudSubmission || !props.sessionId || !props.inputActions) return
+    if (sessionState.running || sessionState.removed || inputState.draft !== hudSubmission.question) return
+    let cancelled = false
+    void markHudSubmitted(hudSubmission.requestId, props.sessionId).then((result) => {
+      if (cancelled) return
+      if (!result?.ok) {
+        console.warn('[obsidian-workbench] HUD 提交确认失败：' + (result?.message ?? ''))
+        setHudSubmission(null)
+        return
+      }
+      props.inputActions?.submit()
+      setHudSubmission(null)
+    }).catch((error) => {
+      if (cancelled) return
+      console.warn('[obsidian-workbench] HUD 提交确认失败：' + String((error as Error)?.message ?? error))
+      setHudSubmission(null)
+    })
+    return () => { cancelled = true }
+  }, [hudSubmission, props.sessionId, props.inputActions, inputState.draft, sessionState.running, sessionState.removed])
 
   return React.createElement('button', {
     type: 'button',

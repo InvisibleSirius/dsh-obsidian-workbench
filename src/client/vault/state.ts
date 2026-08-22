@@ -24,6 +24,17 @@ export interface VaultPhaseState {
   headings?: number
 }
 
+/** GET /state 中与连接状态水合有关的最小 Vault 形状。 */
+export interface VaultServerState {
+  active: boolean
+  indexing?: boolean
+  stats?: {
+    files?: number
+    headings?: number
+    lastSyncAt?: number | null
+  } | null
+}
+
 export type VaultPhaseEvent =
   | { type: 'request' }
   | { type: 'activate-ok' }
@@ -43,6 +54,45 @@ export function isVaultBusy(state: VaultPhaseState | null | undefined): boolean 
 
 export function initialVaultPhase(): VaultPhaseState {
   return { phase: 'disconnected' }
+}
+
+/**
+ * 用后端权威状态水合页面刷新后的本地状态机。
+ *
+ * 本地 connecting/indexing/error 属于一次仍在进行或需要用户处理的交互，不能被普通
+ * refreshState 覆盖；其余状态以 active/indexing/stats 为准。这样页面重载后，当前
+ * Vault 不会错误回到“未连接”，切换到新 Vault 后旧卡片也不会残留“已连接”。
+ */
+export function hydrateVaultPhase(
+  current: VaultPhaseState | null | undefined,
+  server: VaultServerState,
+  now: number,
+): VaultPhaseState {
+  if (current && (isVaultBusy(current) || current.phase === 'error')) return current
+  const stats = server.stats ?? null
+  if (server.indexing) {
+    return {
+      phase: 'indexing',
+      startedAt: current?.startedAt ?? now,
+      indexingStartedAt: current?.indexingStartedAt ?? now,
+      files: stats?.files,
+      headings: stats?.headings,
+    }
+  }
+  if (server.active) {
+    return {
+      phase: 'connected',
+      // 服务刚重启时索引对象可能尚未按需加载，此时 active=true 仍是已连接；
+      // 数量保持未知（—），不能伪造成 0，也不能卡在没有轮询器的 indexing。
+      files: stats?.files,
+      headings: stats?.headings,
+      lastIndexAt: stats?.lastSyncAt ?? undefined,
+      startedAt: current?.startedAt,
+      indexingStartedAt: current?.indexingStartedAt,
+      finishedAt: current?.finishedAt ?? now,
+    }
+  }
+  return initialVaultPhase()
 }
 
 /**

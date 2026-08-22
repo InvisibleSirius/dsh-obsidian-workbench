@@ -13,6 +13,7 @@ import {
   vaultIndexStatusText,
   vaultElapsedMs,
   formatElapsed,
+  hydrateVaultPhase,
   isVaultBusy,
 } from '../lib/client/vault/state.js'
 import { createVaultConnector } from '../lib/client/vault/connector.js'
@@ -154,6 +155,47 @@ test('formatElapsed：<1s / 秒 / 分钟格式', () => {
   assert.equal(formatElapsed(120000), '2m')
 })
 
+test('页面刷新水合：活动 Vault 恢复 connected，非活动旧终态回到 disconnected', () => {
+  const connected = hydrateVaultPhase(undefined, {
+    active: true,
+    indexing: false,
+    stats: { files: 0, headings: 0, lastSyncAt: null },
+  }, 5000)
+  assert.equal(connected.phase, 'connected', '空 Vault 的 0 文件也是合法完成态')
+  assert.equal(connected.files, 0)
+
+  const lazyAfterRestart = hydrateVaultPhase(undefined, {
+    active: true,
+    indexing: false,
+    stats: null,
+  }, 5000)
+  assert.equal(lazyAfterRestart.phase, 'connected', '服务重启后按需索引尚未加载时仍是已连接')
+  assert.equal(lazyAfterRestart.files, undefined, '未知数量不得伪造成 0')
+
+  const stale = hydrateVaultPhase({ phase: 'connected', files: 8 }, {
+    active: false,
+    indexing: false,
+    stats: { files: 8, headings: 2, lastSyncAt: 4000 },
+  }, 5000)
+  assert.equal(stale.phase, 'disconnected', '切走后旧 Vault 不应残留已连接')
+})
+
+test('页面刷新水合：后端索引中可恢复进度，本地 pending/error 不被刷新覆盖', () => {
+  const indexing = hydrateVaultPhase(undefined, {
+    active: true,
+    indexing: true,
+    stats: { files: 3, headings: 1 },
+  }, 5000)
+  assert.equal(indexing.phase, 'indexing')
+  assert.equal(indexing.files, 3)
+  assert.equal(indexing.indexingStartedAt, 5000)
+
+  const localPending = { phase: 'connecting', startedAt: 4500 }
+  assert.equal(hydrateVaultPhase(localPending, { active: false }, 5000), localPending)
+  const localError = { phase: 'error', error: '权限不足', finishedAt: 4900 }
+  assert.equal(hydrateVaultPhase(localError, { active: false }, 5000), localError)
+})
+
 // ── 二、connector：编排（激活 + 轮询 + 收敛）──
 
 test('connector：切换 Vault → 立即 connecting → indexing（慢索引渐进）→ connected', async () => {
@@ -204,6 +246,25 @@ test('connector：切换 Vault → 立即 connecting → indexing（慢索引渐
   assert.equal(finalState.files, 5)
   assert.equal(finalState.headings, 2)
   assert.ok(finalState.finishedAt != null)
+  connector.dispose()
+})
+
+test('connector：空 Vault（0 文件）只要后端声明 ready 也应完成，不得超时', async () => {
+  const timers = new FakeTimers()
+  const connector = createVaultConnector({
+    api: {
+      activate: async () => ({ ok: true }),
+      fetchIndex: async () => ({ files: 0, headings: 0, lastIndexAt: null, indexing: false, ready: true }),
+    },
+    timers: timers.api(),
+    pollIntervalMs: 100,
+    timeoutMs: 500,
+    onState: () => {},
+  })
+  connector.connect('empty')
+  await flush()
+  assert.equal(connector.stateOf('empty').phase, 'connected')
+  assert.equal(connector.stateOf('empty').files, 0)
   connector.dispose()
 })
 

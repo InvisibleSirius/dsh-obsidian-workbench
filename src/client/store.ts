@@ -6,7 +6,7 @@ import { apiGet, apiPost } from './api.js'
 import type { WorkbenchState } from './api.js'
 import type { AiRequestEnvelope, AiRequestPhase, AiRequestStatus } from './ai-request.js'
 import { createVaultConnector, type VaultConnectResult } from './vault/connector.js'
-import type { VaultPhaseState } from './vault/state.js'
+import { hydrateVaultPhase, type VaultPhaseState } from './vault/state.js'
 
 export type { AiRequestEnvelope, AiRequestPhase, AiRequestStatus }
 
@@ -68,6 +68,9 @@ export interface WorkbenchSnapshot {
   rightWidth: number
   /** Pointer drag state pauses layout transitions. */
   layoutDragging: boolean
+  /** Notion-style floating AI HUD visibility/minimized state. */
+  hudOpen: boolean
+  hudMinimized: boolean
   openNote: OpenNoteRef | null
   readerStack: OpenNoteRef[]
   readerIndex: number
@@ -83,6 +86,7 @@ export interface WorkbenchSnapshot {
   contextTotal: number
   contextBudget: number
   selectionText: string
+  selectionLine: number
   pendingAskWithContext: AskWithContextRequest | null
   pendingAiAction: AiRequestEnvelope | null
   aiRequestStatus: AiRequestStatus | null
@@ -127,6 +131,8 @@ let snapshot: WorkbenchSnapshot = {
   leftWidth: storedLeftWidth(),
   rightWidth: storedRightWidth(),
   layoutDragging: false,
+  hudOpen: false,
+  hudMinimized: false,
   openNote: null,
   readerStack: [],
   readerIndex: -1,
@@ -138,6 +144,7 @@ let snapshot: WorkbenchSnapshot = {
   contextTotal: 0,
   contextBudget: 24000,
   selectionText: '',
+  selectionLine: 1,
   pendingAskWithContext: null,
   pendingAiAction: null,
   aiRequestStatus: null,
@@ -177,7 +184,13 @@ export async function refreshState(): Promise<void> {
   try {
     const data = await apiGet('/obsidian-workbench/state')
     if (data && data.ok) {
-      snapshot = { ...snapshot, state: data as WorkbenchState, stateError: '' }
+      const state = data as WorkbenchState
+      const vaultPhases: Record<string, VaultPhaseState> = {}
+      const now = Date.now()
+      for (const vault of state.vaults ?? []) {
+        vaultPhases[vault.id] = hydrateVaultPhase(snapshot.vaultPhases[vault.id], vault, now)
+      }
+      snapshot = { ...snapshot, state, stateError: '', vaultPhases }
       emit()
     } else {
       snapshot = { ...snapshot, stateError: (data && data.message) || '读取状态失败' }
@@ -195,7 +208,20 @@ export function toggleLeft(force?: boolean): void {
 }
 
 export function toggleRight(force?: boolean): void {
-  snapshot = { ...snapshot, rightOpen: force !== undefined ? force : !snapshot.rightOpen }
+  const rightOpen = force !== undefined ? force : !snapshot.rightOpen
+  snapshot = { ...snapshot, rightOpen, ...(rightOpen ? {} : { focused: false }) }
+  emit()
+}
+
+export function toggleHud(force?: boolean): void {
+  const hudOpen = force !== undefined ? force : !snapshot.hudOpen
+  snapshot = { ...snapshot, hudOpen, ...(hudOpen ? {} : { hudMinimized: false }) }
+  emit()
+}
+
+export function setHudMinimized(minimized: boolean): void {
+  if (snapshot.hudMinimized === minimized && snapshot.hudOpen) return
+  snapshot = { ...snapshot, hudOpen: true, hudMinimized: minimized }
   emit()
 }
 
@@ -260,8 +286,12 @@ export function enqueueCompare(previous: OpenNoteRef, current: OpenNoteRef): voi
   })
 }
 
-export function setSelectionText(text: string): void {
-  snapshot = { ...snapshot, selectionText: text }
+export function setSelectionText(text: string, line?: number): void {
+  snapshot = {
+    ...snapshot,
+    selectionText: text,
+    selectionLine: text && typeof line === 'number' && Number.isInteger(line) && line >= 1 ? line : (text ? snapshot.selectionLine : 1),
+  }
   emit()
 }
 
@@ -276,8 +306,10 @@ export function queueAskWithContext(req: AskWithContextRequest): void {
 
 export function takeAskWithContext(): AskWithContextRequest | null {
   const req = snapshot.pendingAskWithContext
-  if (req) snapshot = { ...snapshot, pendingAskWithContext: null }
-  emit()
+  if (req) {
+    snapshot = { ...snapshot, pendingAskWithContext: null }
+    emit()
+  }
   return req
 }
 
@@ -299,8 +331,8 @@ export function takePendingAiAction(): AiRequestEnvelope | null {
       pendingAiAction: null,
       aiRequestStatus: { envelope: action, phase: 'prepared' },
     }
+    emit()
   }
-  emit()
   return action
 }
 
@@ -345,7 +377,9 @@ const vaultConnector = createVaultConnector({
         headings: stats?.headings,
         lastIndexAt: stats?.lastSyncAt,
         indexing: !!vault?.indexing,
-        ready: !!stats && !vault?.indexing && (stats.files > 0 || stats.lastSyncAt != null),
+        // stats 已出现且后端不再 indexing 即表示一次扫描完成；空 Vault 的 files=0
+        // 也是合法完成态，不能继续轮询到超时。
+        ready: !!stats && !vault?.indexing,
       }
     },
   },

@@ -5,7 +5,7 @@
  * 受控写入委托 write.ts、会话上下文总线。
  */
 import { createHash } from 'node:crypto'
-import { appendFileSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, watch } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, watch, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, normalize, resolve } from 'node:path'
 import type { SettingsScope } from '@deepseek-ai/dsh-settings'
@@ -32,6 +32,30 @@ import { DEFAULT_EXCLUDED_DIRS } from './paths.js'
 export type ToolOk<T> = { ok: true } & T
 export type ToolErr = { ok: false; code: string; message: string }
 export type ToolResult<T> = ToolOk<T> | ToolErr
+
+export type ProposalMode = 'replace' | 'append' | 'create'
+
+export interface ProposalRecord {
+  proposalId: string
+  sessionId: string
+  requestId?: string
+  vaultId: string
+  path: string
+  mode: ProposalMode
+  selectionStart?: number
+  selectionEnd?: number
+  oldText: string
+  newText: string
+  reason: string
+  expectedHash: string
+  createdAt: number
+  status: 'pending' | 'accepted' | 'rejected'
+}
+
+export interface ProposalOwner {
+  sessionId?: string
+  requestId?: string
+}
 
 export function vaultIdFor(root: string): string {
   return createHash('sha256').update(root).digest('hex').slice(0, 16)
@@ -880,6 +904,9 @@ export class VaultService {
       return { ok: false, code: 'write_disabled', message: '当前为只读模式：请先在设置中切换到 AI 辅助编辑模式并授权该 Vault 写入。' }
     }
     if (typeof args.content !== 'string') return { ok: false, code: 'invalid_path', message: 'content 必须是字符串。' }
+    if (Buffer.byteLength(args.content, 'utf8') > cfg.maxFileBytes) {
+      return { ok: false, code: 'too_large', message: '保存内容超过单文件大小上限，拒绝写入。' }
+    }
     if (typeof args.expectedHash !== 'string' || !args.expectedHash) {
       return { ok: false, code: 'invalid_path', message: '缺少 expected_hash（上次读取的 contentHash），拒绝无冲突保护保存。' }
     }
@@ -935,26 +962,14 @@ export class VaultService {
 
   // ── Phase 3：Notion-AI 修改建议（只建建议，接受才写盘） ──
 
-  private proposals = new Map<string, {
-    proposalId: string
-    sessionId: string
-    vaultId: string
-    path: string
-    selectionStart?: number
-    selectionEnd?: number
-    oldText: string
-    newText: string
-    reason: string
-    expectedHash: string
-    createdAt: number
-    status: 'pending' | 'accepted' | 'rejected'
-  }>()
+  private proposals = new Map<string, ProposalRecord>()
 
   private undoBySession = new Map<string, { vaultId: string; path: string; oldContent: string; oldHash: string; newHash: string; appliedAt: number }>()
 
   /** 创建修改建议（不写磁盘）。 */
   createProposal(input: {
     sessionId: string
+    requestId?: string
     vaultId: string
     path: string
     selectionStart?: number
@@ -963,7 +978,7 @@ export class VaultService {
     newText: string
     reason: string
     expectedHash: string
-  }): ToolResult<{ proposal: { proposalId: string; sessionId: string; vaultId: string; path: string; selectionStart?: number; selectionEnd?: number; oldText: string; newText: string; reason: string; expectedHash: string; createdAt: number; status: string } }> {
+  }): ToolResult<{ proposal: ProposalRecord }> {
     const vault = this.vaultById(input.vaultId)
     if (!vault) return { ok: false, code: 'not_found', message: 'Vault 不存在' }
     if (typeof input.oldText !== 'string' || input.oldText.length === 0) return { ok: false, code: 'invalid_path', message: 'old_text 不能为空。' }
@@ -987,12 +1002,18 @@ export class VaultService {
       } catch {
         // 文件暂不可读等场景跳过预检，由 accept 阶段兜底校验
       }
+      const requestId = typeof input.requestId === 'string' ? input.requestId.trim().slice(0, 256) : ''
+      if (requestId && this.findProposalByRequest(requestId, input.sessionId)) {
+        return { ok: false, code: 'duplicate_request', message: '这个 AI 请求已经生成过建议，拒绝重复创建。' }
+      }
       const proposalId = 'prop-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8)
-      const proposal = {
+      const proposal: ProposalRecord = {
         proposalId,
         sessionId: input.sessionId,
+        ...(requestId ? { requestId } : {}),
         vaultId: vault.id,
         path: rel,
+        mode: 'replace',
         selectionStart: input.selectionStart,
         selectionEnd: input.selectionEnd,
         oldText: input.oldText,
@@ -1010,93 +1031,211 @@ export class VaultService {
     }
   }
 
-  listProposals(sessionId: string, path?: string, vaultId?: string): { proposalId: string; sessionId: string; vaultId: string; path: string; selectionStart?: number; selectionEnd?: number; oldText: string; newText: string; reason: string; expectedHash: string; createdAt: number; status: string }[] {
-    const out: ReturnType<VaultService['listProposals']> = []
+  /** 为快速捕获创建 append/create Diff；这里只预览，接受前不写任何文件。 */
+  createCaptureProposal(input: {
+    sessionId: string
+    requestId: string
+    vaultId: string
+    path: string
+    content: string
+    reason?: string
+  }): ToolResult<{ proposal: ProposalRecord }> {
+    const vault = this.vaultById(input.vaultId)
+    if (!vault) return { ok: false, code: 'not_found', message: 'Vault 不存在' }
+    const cfg = this.config()
+    if (cfg.writeMode === 'off' || !vault.allowWrite) {
+      return { ok: false, code: 'write_disabled', message: '当前为只读模式：请先开启 AI 辅助编辑并授权该 Vault 写入。' }
+    }
+    if (typeof input.content !== 'string' || !input.content.trim()) {
+      return { ok: false, code: 'invalid_content', message: '快速捕获内容不能为空。' }
+    }
+    if (Buffer.byteLength(input.content, 'utf8') > cfg.maxFileBytes) {
+      return { ok: false, code: 'too_large', message: '快速捕获内容超过单文件大小上限。' }
+    }
+    const requestId = typeof input.requestId === 'string' ? input.requestId.trim().slice(0, 256) : ''
+    if (!requestId) return { ok: false, code: 'invalid_request_id', message: '快速捕获缺少 requestId。' }
+    if (this.findProposalByRequest(requestId, input.sessionId)) {
+      return { ok: false, code: 'duplicate_request', message: '这个快速捕获已经生成过预览。' }
+    }
+    try {
+      const normalized = normalizeRelPath(input.path)
+      const requestedPath = /\.md$/i.test(normalized) ? normalized : normalized + '.md'
+      const { abs, rel } = resolveWritePath(vault.root, requestedPath)
+      if (isExcluded(rel, this.excludedDirs, cfg.excludePatterns)) {
+        return { ok: false, code: 'unauthorized', message: '目标位于排除目录或命中排除规则。' }
+      }
+      let mode: ProposalMode = 'create'
+      let expectedHash = 'missing'
+      if (existsSync(abs)) {
+        assertReadableFile(abs, cfg.maxFileBytes)
+        mode = 'append'
+        expectedHash = sha256(readFileSync(abs, 'utf8'))
+      }
+      const proposalId = 'prop-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8)
+      const proposal: ProposalRecord = {
+        proposalId,
+        sessionId: input.sessionId,
+        requestId,
+        vaultId: vault.id,
+        path: rel,
+        mode,
+        oldText: '',
+        newText: input.content,
+        reason: input.reason?.trim().slice(0, 512) || '快速捕获',
+        expectedHash,
+        createdAt: Date.now(),
+        status: 'pending',
+      }
+      this.proposals.set(proposalId, proposal)
+      this.log('capture proposal created: ' + rel + ' (' + proposalId + ')')
+      return { ok: true, proposal: { ...proposal } }
+    } catch (error) {
+      return errOf(error)
+    }
+  }
+
+  listProposals(sessionId: string, path?: string, vaultId?: string): ProposalRecord[] {
+    const out: ProposalRecord[] = []
     for (const p of this.proposals.values()) {
       if (p.sessionId !== sessionId) continue
       if (path && p.path !== path) continue
       if (vaultId && p.vaultId !== vaultId) continue
       if (p.status !== 'pending') continue
-      out.push(p)
+      out.push({ ...p })
     }
     return out.sort((a, b) => b.createdAt - a.createdAt)
   }
 
+  findProposalByRequest(requestId: string, sessionId?: string): ProposalRecord | null {
+    if (!requestId) return null
+    const found = [...this.proposals.values()]
+      .filter((proposal) => proposal.requestId === requestId
+        && (!sessionId || proposal.sessionId === sessionId)
+        && proposal.status === 'pending')
+      .sort((a, b) => b.createdAt - a.createdAt)[0]
+    return found ? { ...found } : null
+  }
+
+  private proposalOwnerMatches(proposal: ProposalRecord, owner?: ProposalOwner): boolean {
+    if (!owner) return true
+    if (owner.sessionId !== undefined && proposal.sessionId !== owner.sessionId) return false
+    if (owner.requestId !== undefined && proposal.requestId !== owner.requestId) return false
+    return true
+  }
+
   /** 接受建议：再次校验 expectedHash（AI 生成期间文件被改 → 冲突拒绝），唯一匹配后经 saveNote 原子写盘。 */
-  async acceptProposal(proposalId: string): Promise<ToolResult<{ applied: boolean; contentHash?: string; backupPath?: string }>> {
+  async acceptProposal(proposalId: string, owner?: ProposalOwner): Promise<ToolResult<{ applied: boolean; contentHash?: string; backupPath?: string }>> {
     const proposal = this.proposals.get(proposalId)
     if (!proposal || proposal.status !== 'pending') return { ok: false, code: 'not_found', message: '建议不存在或已处理。' }
+    if (!this.proposalOwnerMatches(proposal, owner)) return { ok: false, code: 'unauthorized', message: '建议不属于当前请求或会话。' }
     const vault = this.vaultById(proposal.vaultId)
     if (!vault) return { ok: false, code: 'not_found', message: 'Vault 不存在' }
     try {
-      const { abs, rel } = resolveReadPath(vault.root, proposal.path)
-      const current = readFileSync(abs, 'utf8')
-      const currentHash = sha256(current)
-      if (proposal.expectedHash && currentHash !== proposal.expectedHash) {
-        return {
-          ok: false,
-          code: 'conflict',
-          message: '文件在 AI 生成建议期间被外部修改：已拒绝应用，未覆盖任何内容。',
-          relPath: rel,
-          currentHash,
-          currentContent: current.slice(0, 200000),
-        } as never
-      }
-      // 匹配：先精确匹配；失败时剥离 Obsidian 界面元素噪音（如代码块"复制"按钮）后容错匹配，
-      // 避免"选区比磁盘文件多出界面文字"这类非内容差异导致的应用失败。
-      let matchText = proposal.oldText
-      let usedNoiseFallback = false
-      let first = current.indexOf(matchText)
-      if (first < 0) {
-        const stripped = stripUiNoise(matchText)
-        if (stripped !== matchText) {
-          const strippedFirst = current.indexOf(stripped)
-          if (strippedFirst >= 0) {
-            matchText = stripped
-            first = strippedFirst
-            usedNoiseFallback = true
-          }
+      let oldContent = ''
+      let oldHash = ''
+      let contentHash = ''
+      let backupPath: string | undefined
+
+      if (proposal.mode === 'create') {
+        const cfg = this.config()
+        if (cfg.writeMode === 'off' || !vault.allowWrite) {
+          return { ok: false, code: 'write_disabled', message: '当前为只读模式：未创建任何文件。' }
         }
+        const { abs, rel } = resolveWritePath(vault.root, proposal.path)
+        if (existsSync(abs)) return { ok: false, code: 'conflict', message: '快速捕获目标已被其他程序创建：未覆盖任何内容。' }
+        if (Buffer.byteLength(proposal.newText, 'utf8') > cfg.maxFileBytes) {
+          return { ok: false, code: 'too_large', message: '快速捕获内容超过单文件大小上限。' }
+        }
+        mkdirSync(dirname(abs), { recursive: true })
+        const rechecked = resolveWritePath(vault.root, rel)
+        writeFileSync(rechecked.abs, proposal.newText, { encoding: 'utf8', flag: 'wx', mode: 0o600 })
+        contentHash = sha256(proposal.newText)
+        this.lastSaveAt = Date.now()
+        const active = this.vaults.get(vault.id)
+        if (active?.index) void active.index.syncOne(rel, rechecked.abs, cfg.maxFileBytes).catch(() => {})
+      } else {
+        const { abs, rel } = resolveReadPath(vault.root, proposal.path)
+        const current = readFileSync(abs, 'utf8')
+        const currentHash = sha256(current)
+        if (proposal.expectedHash && currentHash !== proposal.expectedHash) {
+          return {
+            ok: false,
+            code: 'conflict',
+            message: '文件在建议生成期间被外部修改：已拒绝应用，未覆盖任何内容。',
+            relPath: rel,
+            currentHash,
+            currentContent: current.slice(0, 200000),
+          } as never
+        }
+        let next = ''
+        let usedNoiseFallback = false
+        if (proposal.mode === 'append') {
+          const separator = current.length === 0 ? '' : current.endsWith('\n') ? '\n' : '\n\n'
+          next = current + separator + proposal.newText
+        } else {
+          // 匹配：先精确匹配；失败时剥离 Obsidian 界面元素噪音后容错匹配。
+          let matchText = proposal.oldText
+          let first = current.indexOf(matchText)
+          if (first < 0) {
+            const stripped = stripUiNoise(matchText)
+            if (stripped !== matchText) {
+              const strippedFirst = current.indexOf(stripped)
+              if (strippedFirst >= 0) {
+                matchText = stripped
+                first = strippedFirst
+                usedNoiseFallback = true
+              }
+            }
+          }
+          if (first < 0) {
+            return {
+              ok: false,
+              code: 'no_match',
+              message: '原文片段在当前文件中不存在：' + firstDiffHint(current, proposal.oldText) + '（常见原因：选区混入 Obsidian 界面元素文字；或存在行尾空格、全角/半角、换行差异。可重新选择或改用源码模式选择。）',
+              relPath: rel,
+              currentHash,
+            } as never
+          }
+          const second = current.indexOf(matchText, first + 1)
+          if (second >= 0) return { ok: false, code: 'ambiguous_match', message: '原文片段出现多次，无法唯一定位。' }
+          next = current.slice(0, first) + proposal.newText + current.slice(first + matchText.length)
+        }
+        const saved = await this.saveNote({ vaultId: vault.id, path: proposal.path, content: next, expectedHash: currentHash })
+        if (!saved.ok) return saved
+        oldContent = current
+        oldHash = currentHash
+        contentHash = saved.contentHash
+        backupPath = saved.backupPath
+        if (usedNoiseFallback) this.log('proposal accepted with UI-noise fallback: ' + rel + ' (' + proposalId + ')')
       }
-      if (first < 0) {
-        return {
-          ok: false,
-          code: 'no_match',
-          message: '原文片段在当前文件中不存在：' + firstDiffHint(current, proposal.oldText) + '（常见原因：选区混入 Obsidian 界面元素文字，如代码块右上角"复制"按钮；或存在行尾空格、全角/半角、换行差异。可重新选择或改用源码模式选择。）',
-          relPath: rel,
-          currentHash,
-        } as never
-      }
-      const second = current.indexOf(matchText, first + 1)
-      if (second >= 0) return { ok: false, code: 'ambiguous_match', message: '原文片段出现多次，无法唯一定位。' }
-      const next = current.slice(0, first) + proposal.newText + current.slice(first + matchText.length)
-      const saved = await this.saveNote({ vaultId: vault.id, path: proposal.path, content: next, expectedHash: currentHash })
-      if (!saved.ok) return saved
-      if (usedNoiseFallback) this.log('proposal accepted with UI-noise fallback: ' + rel + ' (' + proposalId + ')')
+
       proposal.status = 'accepted'
-      this.undoBySession.set(proposal.sessionId, {
-        vaultId: vault.id,
-        path: proposal.path,
-        oldContent: current,
-        oldHash: currentHash,
-        newHash: saved.contentHash,
-        appliedAt: Date.now(),
-      })
+      if (proposal.mode !== 'create') {
+        this.undoBySession.set(proposal.sessionId, {
+          vaultId: vault.id,
+          path: proposal.path,
+          oldContent,
+          oldHash,
+          newHash: contentHash,
+          appliedAt: Date.now(),
+        })
+      }
       this.noteAiEdit(vault.id, proposal.path)
       const oplogPath = join(dshHome(), 'storages', 'obsidian-workbench', 'ops.jsonl')
       try {
         mkdirSync(dirname(oplogPath), { recursive: true })
         appendFileSync(oplogPath, JSON.stringify({ ts: Date.now(), action: 'ai-apply', path: proposal.path, proposalId, reason: proposal.reason }) + '\n', 'utf8')
       } catch { /* ignore */ }
-      return { ok: true, applied: true, contentHash: saved.contentHash, backupPath: saved.backupPath }
+      return { ok: true, applied: true, contentHash, ...(backupPath ? { backupPath } : {}) }
     } catch (error) {
       return errOf(error)
     }
   }
 
-  rejectProposal(proposalId: string): ToolResult<{ rejected: boolean }> {
+  rejectProposal(proposalId: string, owner?: ProposalOwner): ToolResult<{ rejected: boolean }> {
     const proposal = this.proposals.get(proposalId)
     if (!proposal) return { ok: false, code: 'not_found', message: '建议不存在。' }
+    if (!this.proposalOwnerMatches(proposal, owner)) return { ok: false, code: 'unauthorized', message: '建议不属于当前请求或会话。' }
     if (proposal.status === 'pending') proposal.status = 'rejected'
     return { ok: true, rejected: true }
   }
