@@ -1,6 +1,6 @@
-# dsh-obsidian-workbench v1.2.0-alpha.6
+# dsh-obsidian-workbench v1.2.0-alpha.7
 
-> v1.2 Alpha 6（2026-08-22）：Harness 与 Obsidian HUD 统一使用 DeepSeek 小鲸鱼品牌图标；请求排队和回答期间显示鲸鱼起伏与思考气泡动画，原生 HUD 的“回答完成”改为蓝色流动高光状态。
+> v1.2 Alpha 7（2026-08-22）：修正 Harness 与 Obsidian HUD 的小鲸鱼思考动画——气泡从头顶向左上方冒出，不再靠近尾巴；小鲸鱼锁定为 DeepSeek 品牌蓝，原生 HUD 的“回答完成”继续使用蓝色流动高光状态。
 
 DeepSeek Harness 的 **Obsidian 研究工作台**：以对话为中心，同时阅读本机 Obsidian 笔记、检索知识库、引用原文并安全回写内容。
 
@@ -22,7 +22,7 @@ DeepSeek Harness 的 **Obsidian 研究工作台**：以对话为中心，同时�
 - 路径防护：../、绝对路径、盘符、NUL、符号链接逃逸（读写双路径）、macOS NFD/NFC 规范化、二进制/超大文件拒绝、排除目录（.obsidian/.trash/.git 等）+ 用户规则
 - 引用格式：vault名 + 相对路径 + 可选标题 + 可选行号范围，工具输出、上下文注入、来源卡片共用同一格式
 
-## AI HUD（v1.2 Alpha 6）
+## AI HUD（v1.2 Alpha 7）
 
 Harness 网页右下角的 `小鲸鱼 AI` 打开悬浮工作台；主快捷键为 `⌘⇧H`（兼容 `⌘⇧Space`）。原先重复的 `⌘K` 命令面板已移除，直接点击模式页签/快捷动作，或在输入框键入 `/` 即可选择命令。HUD 支持：
 

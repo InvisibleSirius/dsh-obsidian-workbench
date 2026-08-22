@@ -1,6 +1,6 @@
 {
   "name": "@dsh-external/dsh-obsidian-workbench",
-  "version": "1.2.0-alpha.6",
+  "version": "1.2.0-alpha.7",
   "description": "Local-first Obsidian research workbench for DeepSeek Harness with citations, an AI HUD, and guarded Diff writes",
   "private": true,
   "author": "InvisibleSirius",

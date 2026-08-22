@@ -1,6 +1,6 @@
 # CHANGELOG — dsh-obsidian-workbench
 
-## Unreleased
+## 1.2.0-alpha.7（2026-08-22）小鲸鱼头顶思考气泡
 
 ### 修复
 

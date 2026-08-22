@@ -1,7 +1,7 @@
 {
   "id": "dsh-obsidian-hud",
   "name": "DeepSeek Harness AI HUD",
-  "version": "1.2.0-alpha.6",
+  "version": "1.2.0-alpha.7",
   "minAppVersion": "1.5.0",
   "description": "Local-first DeepSeek whale AI HUD for the active Obsidian note and selection, paired with dsh-obsidian-workbench.",
   "author": "InvisibleSirius",

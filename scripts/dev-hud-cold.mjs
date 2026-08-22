@@ -140,7 +140,7 @@ async function main() {
 
   const health = await fetch(URL + 'obsidian-workbench/health').then((response) => response.json())
   const state = await fetch(URL + 'obsidian-workbench/state').then((response) => response.json())
-  check('candidate health is v1.2.0-alpha.6', health.ok && health.version === '1.2.0-alpha.6', JSON.stringify(health))
+  check('candidate health is v1.2.0-alpha.7', health.ok && health.version === '1.2.0-alpha.7', JSON.stringify(health))
   const fixtureOnly = Array.isArray(state.vaults) && state.vaults.length > 0
     && state.vaults.every((vault) => String(vault.path).startsWith(join(ROOT, 'fixtures') + '/'))
     && state.vaults.some((vault) => vault.active && vault.name === 'vault-editor')

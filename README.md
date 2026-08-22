@@ -9,7 +9,7 @@ The project ships two coordinated surfaces:
 
 ## Highlights
 
-Version `1.2.0-alpha.6` includes:
+Version `1.2.0-alpha.7` includes:
 
 - an always-visible right-edge collapse handle;
 - a draggable, resizable, pinnable Harness HUD with persistent position/size, inline slash commands, quick capture, history, citations, and streamed answers;
